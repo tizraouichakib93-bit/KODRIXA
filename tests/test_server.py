@@ -77,7 +77,7 @@ class ProviderOutputValidationTests(unittest.TestCase):
             server.normalize("translate", {"code": "", "limitations": []})
 
     def test_explanation_must_cover_each_non_empty_source_line(self):
-        source = "x = 1\\nprint(x)"
+        source = "x = 1\nprint(x)"
         result = {
             "items": [
                 {"line": 1, "code": "x = 1", "text": "Assigns one to x.", "tag": "Variable"},
@@ -105,7 +105,7 @@ class ProviderOutputValidationTests(unittest.TestCase):
                 "debug",
                 {"issues": [{"line": 3, "severity": "error", "title": "Issue", "detail": "Bad line."}],
                  "fixedCode": "print(1)"},
-                "print(1)\\n",
+                "print(1)\n",
             )
 
 
