@@ -20,6 +20,7 @@ import textwrap
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "backend"
 EXPECTED = ["0", "1", "1", "2", "3"]
+_DB_TEMP = None
 
 # Each entry describes a native compiler/interpreter. MATLAB uses Octave's
 # MATLAB-compatible subset; Objective-C uses GCC's Objective-C frontend.
@@ -89,24 +90,27 @@ def run(command, cwd=None, timeout=120):
 
 
 def generate(language):
+    global _DB_TEMP
     if not os.environ.get("KODRIXA_API_KEY", "").strip():
         raise RuntimeError("KODRIXA_API_KEY is not configured")
     if str(BACKEND) not in sys.path:
         sys.path.insert(0, str(BACKEND))
-    with tempfile.TemporaryDirectory(prefix="kodrixa-live-db-") as dbdir:
-        os.environ["KODRIXA_DB_PATH"] = str(pathlib.Path(dbdir) / "auth.sqlite3")
-        import server
-        prompt = (
-            PROMPTS[language] + " Write a complete standalone Fibonacci program. "
-            "When executed, print exactly five lines: 0, 1, 1, 2, 3, in that order. "
-            "Use no external packages, network, files or interactive input. "
-            "Return source code only, with a valid entry point."
-        )
-        raw = server.call_provider("generate", {
-            "language": language,
-            "description": prompt,
-        })
-        return server.normalize("generate", raw)["code"].strip()
+    if _DB_TEMP is None:
+        _DB_TEMP = tempfile.TemporaryDirectory(prefix="kodrixa-live-db-")
+        # The imported server owns this temporary DB path for the test process.
+        os.environ["KODRIXA_DB_PATH"] = str(pathlib.Path(_DB_TEMP.name) / "auth.sqlite3")
+    import server
+    prompt = (
+        PROMPTS[language] + " Write a complete standalone Fibonacci program. "
+        "When executed, print exactly five lines: 0, 1, 1, 2, 3, in that order. "
+        "Use no external packages, network, files or interactive input. "
+        "Return source code only, with a valid entry point."
+    )
+    raw = server.call_provider("generate", {
+        "language": language,
+        "description": prompt,
+    })
+    return server.normalize("generate", raw)["code"].strip()
 
 
 def output_numbers(text):
