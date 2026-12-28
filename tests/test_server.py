@@ -7,6 +7,8 @@ import http.client
 import json
 import threading
 import uuid
+import stat
+from unittest.mock import patch
 
 
 os.environ.setdefault("KODRIXA_DB_PATH", str(pathlib.Path(tempfile.gettempdir()) / "kodrixa-ci-auth.sqlite3"))
@@ -647,6 +649,18 @@ class AuthenticationStoreTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    @unittest.skipUnless(os.name == "posix", "POSIX file permission semantics are required")
+    def test_auth_database_file_permissions_are_owner_only(self):
+        mode = stat.S_IMODE(os.stat(self.store.path).st_mode)
+        self.assertEqual(mode, 0o600)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX file permission semantics are required")
+    def test_auth_store_fails_closed_when_private_file_permissions_cannot_be_set(self):
+        path = str(pathlib.Path(self.temp.name) / "permissions-fail.sqlite3")
+        with patch("backend.auth.os.chmod", side_effect=PermissionError("permission denied")):
+            with self.assertRaisesRegex(RuntimeError, "Cannot enforce private permissions"):
+                AuthStore(path)
 
     def test_registration_and_login(self):
         user = self.store.register("User@example.com", "securePass123")
