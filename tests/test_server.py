@@ -1,7 +1,11 @@
 import importlib.util
 import pathlib
 import unittest
+import tempfile
+import os
 
+
+os.environ.setdefault("KODRIXA_DB_PATH", str(pathlib.Path(tempfile.gettempdir()) / "kodrixa-ci-auth.sqlite3"))
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("kodrixa_server", ROOT / "backend" / "server.py")
@@ -36,7 +40,6 @@ class PayloadValidationTests(unittest.TestCase):
 
 
 
-import tempfile
 from backend.auth import AuthError, AuthStore
 
 
