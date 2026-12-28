@@ -1,0 +1,130 @@
+"""Small, stdlib-only account/session store for KODRIXA.
+
+For production, place the app behind HTTPS and set KODRIXA_COOKIE_SECURE=1.
+The SQLite database must live on persistent private storage, outside the web root.
+"""
+import hashlib
+import hmac
+import os
+import re
+import secrets
+import sqlite3
+import time
+
+SCRYPT_N = 1 << 14
+SCRYPT_R = 8
+SCRYPT_P = 1
+SESSION_TTL = 7 * 24 * 60 * 60
+EMAIL_RE = re.compile(r"^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,63}$")
+
+
+class AuthError(Exception):
+    pass
+
+
+class AuthStore:
+    def __init__(self, path):
+        self.path = path
+        parent = os.path.dirname(os.path.abspath(path))
+        os.makedirs(parent, exist_ok=True)
+        with self._connect() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS users (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    email TEXT NOT NULL UNIQUE,
+                    password_hash BLOB NOT NULL,
+                    password_salt BLOB NOT NULL,
+                    created_at INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS sessions (
+                    token_hash TEXT PRIMARY KEY,
+                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    csrf_token TEXT NOT NULL,
+                    expires_at INTEGER NOT NULL,
+                    created_at INTEGER NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
+            """)
+
+    def _connect(self):
+        db = sqlite3.connect(self.path, timeout=10)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys = ON")
+        return db
+
+    @staticmethod
+    def _password(password, salt):
+        return hashlib.scrypt(password.encode("utf-8"), salt=salt, n=SCRYPT_N,
+                              r=SCRYPT_R, p=SCRYPT_P, dklen=64)
+
+    @staticmethod
+    def validate_credentials(email, password):
+        if not isinstance(email, str) or not EMAIL_RE.fullmatch(email.strip()):
+            raise AuthError("Enter a valid email address.")
+        if not isinstance(password, str) or len(password) < 12 or len(password) > 128:
+            raise AuthError("Password must be between 12 and 128 characters.")
+        if not any(c.isalpha() for c in password) or not any(c.isdigit() for c in password):
+            raise AuthError("Password must contain at least one letter and one number.")
+        return email.strip().lower()
+
+    def register(self, email, password):
+        email = self.validate_credentials(email, password)
+        salt = secrets.token_bytes(16)
+        digest = self._password(password, salt)
+        try:
+            with self._connect() as db:
+                cur = db.execute(
+                    "INSERT INTO users(email,password_hash,password_salt,created_at) VALUES(?,?,?,?)",
+                    (email, digest, salt, int(time.time())),
+                )
+                return {"id": cur.lastrowid, "email": email}
+        except sqlite3.IntegrityError:
+            raise AuthError("An account with this email already exists.")
+
+    def authenticate(self, email, password):
+        if not isinstance(email, str) or not isinstance(password, str):
+            return None
+        email = email.strip().lower()
+        with self._connect() as db:
+            row = db.execute("SELECT id,email,password_hash,password_salt FROM users WHERE email=?",
+                             (email,)).fetchone()
+        if row is None or len(password) > 128:
+            return None
+        candidate = self._password(password, row["password_salt"])
+        if not hmac.compare_digest(candidate, row["password_hash"]):
+            return None
+        return {"id": row["id"], "email": row["email"]}
+
+    def create_session(self, user_id):
+        token = secrets.token_urlsafe(32)
+        csrf = secrets.token_urlsafe(32)
+        now = int(time.time())
+        with self._connect() as db:
+            db.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
+            db.execute(
+                "INSERT INTO sessions(token_hash,user_id,csrf_token,expires_at,created_at) VALUES(?,?,?,?,?)",
+                (hashlib.sha256(token.encode()).hexdigest(), user_id, csrf, now + SESSION_TTL, now),
+            )
+        return token, csrf
+
+    def get_session(self, token):
+        if not token or len(token) > 256:
+            return None
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT users.id,users.email,sessions.csrf_token,sessions.expires_at "
+                "FROM sessions JOIN users ON users.id=sessions.user_id "
+                "WHERE sessions.token_hash=? AND sessions.expires_at>?",
+                (digest, int(time.time())),
+            ).fetchone()
+        if row is None:
+            return None
+        return {"user": {"id": row["id"], "email": row["email"]},
+                "csrf": row["csrf_token"], "expires_at": row["expires_at"]}
+
+    def delete_session(self, token):
+        if token:
+            digest = hashlib.sha256(token.encode()).hexdigest()
+            with self._connect() as db:
+                db.execute("DELETE FROM sessions WHERE token_hash=?", (digest,))
