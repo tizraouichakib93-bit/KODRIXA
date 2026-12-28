@@ -96,21 +96,6 @@ LANGUAGE_GUIDANCE = {
     "ruby": "Use idiomatic modern Ruby, handle nil and failed conversions explicitly, use blocks and standard-library methods appropriately, and avoid unnecessary class or global state for small programs.",
     "sql": "Use portable SQL where possible and state the target dialect when dialect-specific syntax is necessary. Never concatenate untrusted values into SQL; use parameter placeholders in application-facing examples. Make keys, constraints, transactions and NULL behavior explicit when relevant.",
     "html": "Return a complete semantic HTML5 document when a page is requested. Include accessible labels, headings, keyboard-friendly controls, responsive viewport metadata and escaped/untrusted text handling. Put CSS in a style block or clearly named stylesheet; add JavaScript only when the requested interaction requires it.",
-    "dart": "Use sound null safety, explicit async/await for asynchronous work, typed collections, clear ownership of Stream subscriptions, and a complete main function. Prefer immutable final bindings unless reassignment is required.",
-    "scala": "Use idiomatic Scala for the requested major version, prefer immutable val and collection transformations, model optional/fallible values with Option/Either/Try, and provide a runnable @main or main entry point as appropriate.",
-    "r": "Use idiomatic base R unless a package is explicitly requested. Distinguish vectors, lists, matrices and data frames; avoid accidental vector recycling; validate NA/NULL and input dimensions; include reproducible examples.",
-    "lua": "Target standard Lua 5.4 unless requested otherwise. Use local by default, distinguish nil from false, avoid accidental global variables, and handle table indexing and numeric loop bounds explicitly.",
-    "perl": "Use modern Perl with strict and warnings, lexical my variables, three-argument open with error checks, safe list-form process calls, and explicit handling of undef and input validation.",
-    "bash": "Target Bash 4+; quote variable expansions, use arrays for argument lists, check command exit statuses, use set -euo pipefail only when compatible with the requested control flow, and avoid eval for untrusted input.",
-    "powershell": "Target PowerShell 7 unless requested otherwise. Use approved Verb-Noun function names, structured objects rather than parsing formatted output, parameter validation, and explicit error handling with try/catch and -ErrorAction Stop.",
-    "elixir": "Use idiomatic Elixir with immutable data, pattern matching, small functions, tagged tuples or with for fallible flows, and supervision/OTP only when the requested application needs it.",
-    "haskell": "Use standard Haskell 2010 unless extensions are required and named. Keep pure logic separate from IO, use explicit types for non-trivial functions, handle IO errors, and include a Main module for standalone programs.",
-    "julia": "Use modern Julia, multiple dispatch and concrete types where helpful; avoid untyped global state; validate array dimensions and missing/nothing values; use standard libraries unless packages are requested.",
-    "matlab": "Use MATLAB-compatible syntax and explicit array dimensions. Distinguish element-wise and matrix operators, preallocate arrays in loops when appropriate, validate inputs with arguments or inputParser, and include local functions only in valid file positions.",
-    "objectivec": "Use Foundation conventions and ARC; avoid manual retain/release unless explicitly targeting a non-ARC environment; use nil-safe messaging, correct object ownership, and complete @interface/@implementation structure where classes are needed.",
-    "fsharp": "Use idiomatic F# with immutable let bindings by default, mutable only when needed, pattern matching, Result/Option for errors and absence, and explicit module/entry-point structure for runnable programs.",
-    "vbnet": "Use modern VB.NET with Option Strict On, explicit types, structured exception handling, safe resource disposal with Using, and a valid Module/Sub Main entry point for console applications.",
-    "groovy": "Use modern Groovy with explicit types where useful, safe navigation for nullable values, idiomatic collections/closures, avoid dynamic metaprogramming unless requested, and provide a runnable script or class entry point."
 }
 
 
@@ -354,8 +339,6 @@ def normalize(op, result, source_code=None):
 SUPPORTED_LANGUAGES = {
     "c", "cpp", "csharp", "java", "javascript", "typescript", "go",
     "rust", "swift", "kotlin", "php", "python", "ruby", "sql", "html",
-    "dart", "scala", "r", "lua", "perl", "bash", "powershell", "elixir",
-    "haskell", "julia", "matlab", "objectivec", "fsharp", "vbnet", "groovy",
 }
 
 
