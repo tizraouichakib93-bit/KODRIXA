@@ -28,3 +28,58 @@ jobs:
         run: python -m py_compile backend/*.py
       - name: Run backend and authentication tests
         run: python -m unittest discover -s tests -v
+
+  live-ai-language-matrix:
+    name: Optional live-AI compiler matrix (15 new languages)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - id: live-ai-secret
+        name: Check whether live-AI credentials are configured
+        shell: bash
+        env:
+          LIVE_AI_KEY: ${{ secrets.KODRIXA_API_KEY }}
+        run: |
+          if [ -n "$LIVE_AI_KEY" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "KODRIXA_API_KEY is not configured; the 15-language live-AI runtime matrix will be skipped."
+          fi
+      - uses: actions/setup-python@v5
+        if: steps.live-ai-secret.outputs.enabled == 'true'
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-dotnet@v4
+        if: steps.live-ai-secret.outputs.enabled == 'true'
+        with:
+          dotnet-version: "8.0.x"
+      - uses: actions/setup-java@v4
+        if: steps.live-ai-secret.outputs.enabled == 'true'
+        with:
+          distribution: temurin
+          java-version: "11"
+      - uses: dart-lang/setup-dart@v1
+        if: steps.live-ai-secret.outputs.enabled == 'true'
+      - uses: julia-actions/setup-julia@v2
+        if: steps.live-ai-secret.outputs.enabled == 'true'
+        with:
+          version: "1"
+      - name: Install language toolchains
+        if: steps.live-ai-secret.outputs.enabled == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y r-base-core lua5.4 elixir ghc gobjc groovy scala octave wget
+          wget -q https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb -O /tmp/packages-microsoft-prod.deb
+          sudo dpkg -i /tmp/packages-microsoft-prod.deb
+          sudo apt-get update
+          sudo apt-get install -y powershell
+      - name: Generate, compile and execute one program in each new language
+        if: steps.live-ai-secret.outputs.enabled == 'true'
+        env:
+          KODRIXA_API_KEY: ${{ secrets.KODRIXA_API_KEY }}
+          KODRIXA_API_BASE: ${{ vars.KODRIXA_API_BASE }}
+          KODRIXA_MODEL: ${{ vars.KODRIXA_MODEL }}
+        run: python tests/live_ai_language_smoke.py
