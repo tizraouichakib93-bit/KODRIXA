@@ -142,15 +142,6 @@ window.KX = window.KX || {};
   function translate(source, from, to) {
     if (from === to) return { supported: true, code: source, limitations: [], note: 'Source and target are the same language; returned unchanged.' };
     const fromLanguage = K.languages.get(from);
-    const toLanguage = K.languages.get(to);
-    if (fromLanguage.aiOnly || toLanguage.aiOnly) {
-      return {
-        supported: false,
-        code: '',
-        limitations: ['' + (fromLanguage.aiOnly ? fromLanguage.name : toLanguage.name) + ' translation requires the live AI backend. The local structural translator has no verified parser/emitter for this language yet.'],
-        note: 'No partial translation was presented as a completed result.'
-      };
-    }
     const fromCap = fromLanguage.cap.translate;
     const toCap = K.languages.get(to).cap.translate;
     if (fromCap === 'none' || toCap === 'none') {
