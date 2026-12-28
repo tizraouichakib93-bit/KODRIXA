@@ -67,6 +67,16 @@ class PayloadValidationTests(unittest.TestCase):
         self.assertEqual(server.MAX_CONCURRENT_REQUESTS, 64)
         self.assertEqual(server.CLIENT_SOCKET_TIMEOUT, 10)
 
+    def test_account_rate_limit_is_shared_across_different_client_ips(self):
+        with server.RATE_LOCK:
+            server.RATE_BUCKETS.clear()
+        first = object.__new__(server.Handler)
+        first.client_address = ("192.0.2.10", 1000)
+        second = object.__new__(server.Handler)
+        second.client_address = ("198.51.100.20", 2000)
+        self.assertFalse(first._rate_limited("account-ai", limit=1, identity="user:42"))
+        self.assertTrue(second._rate_limited("account-ai", limit=1, identity="user:42"))
+
     def test_auth_database_cannot_be_placed_under_public_docs_root(self):
         public_path = pathlib.Path(server.ROOT) / "exposed.sqlite3"
         with self.assertRaisesRegex(RuntimeError, "outside the public docs"):
