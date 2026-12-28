@@ -9,7 +9,7 @@ KODRIXA has two supported deployment targets with different roles:
 
 The `.github/workflows/pages.yml` workflow publishes `docs/` whenever changes reach `main`.
 In the repository settings, set **Pages → Build and deployment → Source** to **GitHub Actions**.
-The Pages copy is a static/demo deployment. It does not run Python or host the account database.
+The Pages copy is a static/demo deployment. It does not run Python or host the account database. It cannot provide account-backed project sync by itself.
 
 ## Wasmer backend
 
@@ -20,6 +20,8 @@ Set `KODRIXA_HOST=0.0.0.0`, `KODRIXA_PORT=8000`, `KODRIXA_ENV=production`,
 `KODRIXA_COOKIE_SECURE=1`, `KODRIXA_ALLOWED_HOSTS` to the Wasmer public hostname,
 and configure Redis, SMTP, the Fernet MFA key, and trusted proxy CIDRs as required by
 the production validation in `backend/server.py`.
+
+The workspace feature adds per-user projects, saved source code, and revision history to the same SQLite database as accounts. Keep `/data` on persistent storage and keep the same `KODRIXA_DB_PATH` across restarts and redeployments; ephemeral container storage will lose projects. The generator page autosaves to this backend after sign-in. Cross-device sync works only when every device uses this same Wasmer-hosted origin and database.
 
 Do not copy a production database, provider key, SMTP password, or encryption key into
 the Git repository or the GitHub Pages environment.
