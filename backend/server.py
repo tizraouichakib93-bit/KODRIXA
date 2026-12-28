@@ -22,10 +22,11 @@ import sys
 import time
 import secrets
 import hmac
+import ipaddress
 import threading
 from http.cookies import SimpleCookie
 from collections import defaultdict, deque
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 import urllib.error
 import urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -40,12 +41,38 @@ MAX_BODY = 1024 * 1024  # 1 MB request cap
 PROVIDER_TIMEOUT = 45
 RATE_WINDOW = 60
 RATE_LIMIT = 12
+AUTH_LOGIN_RATE_LIMIT = 5
+AUTH_LOGIN_RATE_WINDOW = 15 * 60
+AUTH_REGISTER_RATE_LIMIT = 3
+AUTH_REGISTER_RATE_WINDOW = 60 * 60
 MAX_RATE_BUCKETS = 5000
 RATE_BUCKETS = defaultdict(deque)
 RATE_LOCK = threading.Lock()
 MAX_PROVIDER_RESPONSE_BYTES = 512 * 1024
 MAX_MODEL_OUTPUT_BYTES = 256 * 1024
-AUTH_DB = os.environ.get("KODRIXA_DB_PATH", os.path.join(os.path.dirname(__file__), "kodrixa.sqlite3"))
+SECURITY_CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; "
+    "base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+)
+
+
+def validate_auth_db_path(path, web_root=ROOT):
+    """Refuse database locations that resolve inside the publicly served web root."""
+    candidate = os.path.realpath(os.path.abspath(os.path.expanduser(path)))
+    public_root = os.path.realpath(os.path.abspath(web_root))
+    try:
+        if os.path.commonpath((public_root, candidate)) == public_root:
+            raise RuntimeError("KODRIXA_DB_PATH must be outside the public docs web root.")
+    except ValueError:
+        pass
+    return path
+
+
+AUTH_DB = validate_auth_db_path(
+    os.environ.get("KODRIXA_DB_PATH", os.path.join(os.path.dirname(__file__), "kodrixa.sqlite3")),
+    ROOT,
+)
 AUTH = AuthStore(AUTH_DB)
 OPS = ("generate", "translate", "debug", "explain")
 
@@ -336,6 +363,9 @@ def validate_payload(op, payload):
         "debug": ("code", "language"),
         "explain": ("code", "language"),
     }[op]
+    unexpected = set(payload) - set(required)
+    if unexpected:
+        raise ValueError("Unexpected field: " + sorted(unexpected)[0])
     for field in required:
         if not isinstance(payload.get(field), str) or not payload[field].strip():
             raise ValueError("Missing or invalid field: " + field)
@@ -351,17 +381,32 @@ def validate_payload(op, payload):
         raise ValueError("Source and target languages must be different.")
 
 class Handler(SimpleHTTPRequestHandler):
+    server_version = "KODRIXA"
+    sys_version = ""
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=ROOT, **kwargs)
 
     def log_message(self, fmt, *args):
-        sys.stderr.write("[kodrixa] %s - %s\n" % (self.address_string(), fmt % args))
+        message = fmt % args
+        request_line = getattr(self, "requestline", "")
+        parts = request_line.split()
+        if len(parts) >= 2:
+            safe_line = " ".join([parts[0], urlsplit(parts[1]).path] + parts[2:])
+            message = message.replace(request_line, safe_line)
+        sys.stderr.write("[kodrixa] %s - %s\n" % (self.client_address[0], message))
 
     def end_headers(self):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
         self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        self.send_header("Content-Security-Policy", SECURITY_CSP)
+        self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("X-Permitted-Cross-Domain-Policies", "none")
+        if os.environ.get("KODRIXA_COOKIE_SECURE") == "1":
+            self.send_header("Strict-Transport-Security", "max-age=31536000")
         super().end_headers()
 
     def _same_origin(self):
@@ -389,24 +434,24 @@ class Handler(SimpleHTTPRequestHandler):
                 bind_host = os.environ.get("KODRIXA_HOST", "127.0.0.1").strip("[]").lower()
                 if bind_host not in ("0.0.0.0", "::", ""):
                     allowed.add(bind_host)
+            if os.environ.get("KODRIXA_COOKIE_SECURE") == "1" and parsed.scheme != "https":
+                return False
             return host_parts.hostname.lower() in allowed
         except ValueError:
             return False
 
-    def _rate_limited(self):
+    def _rate_limited(self, scope="api", limit=RATE_LIMIT, window=RATE_WINDOW):
         now = time.monotonic()
-        ip = self.client_address[0]
-        # ThreadingHTTPServer can handle requests concurrently; protect the shared
-        # per-IP deques so simultaneous requests cannot race the limit check.
+        bucket_key = (self.client_address[0], scope)
         with RATE_LOCK:
-            if ip not in RATE_BUCKETS and len(RATE_BUCKETS) >= MAX_RATE_BUCKETS:
+            if bucket_key not in RATE_BUCKETS and len(RATE_BUCKETS) >= MAX_RATE_BUCKETS:
                 oldest = next(iter(RATE_BUCKETS), None)
                 if oldest is not None:
                     RATE_BUCKETS.pop(oldest, None)
-            bucket = RATE_BUCKETS[ip]
-            while bucket and now - bucket[0] > RATE_WINDOW:
+            bucket = RATE_BUCKETS[bucket_key]
+            while bucket and now - bucket[0] >= window:
                 bucket.popleft()
-            if len(bucket) >= RATE_LIMIT:
+            if len(bucket) >= limit:
                 return True
             bucket.append(now)
             return False
@@ -457,11 +502,17 @@ class Handler(SimpleHTTPRequestHandler):
                     hmac.compare_digest(supplied, token))
 
     def _blocked_static(self):
-        path = self.path.split("?", 1)[0].split("#", 1)[0]
+        path = unquote(self.path.split("?", 1)[0].split("#", 1)[0]).replace("\\", "/")
         parts = [p for p in path.split("/") if p]
-        if any(p.startswith(".") for p in parts):
+        if any(p.startswith(".") or p.lower() in {"backend", "__pycache__", "node_modules"} for p in parts):
             return True
-        return path.lower().endswith((".py", ".pyc", ".env", ".key", ".pem"))
+        sensitive_suffixes = (
+            ".py", ".pyc", ".pyo", ".env", ".key", ".pem", ".p12", ".pfx",
+            ".sqlite", ".sqlite3", ".sqlite-wal", ".sqlite-shm",
+            ".sqlite3-wal", ".sqlite3-shm", ".db", ".db-wal", ".db-shm",
+            ".log", ".bak", ".backup", ".orig", ".swp",
+        )
+        return path.lower().endswith(sensitive_suffixes)
 
     def list_directory(self, path):
         self.send_error(404, "Directory listing is disabled")
@@ -510,18 +561,38 @@ class Handler(SimpleHTTPRequestHandler):
         if not self._same_origin():
             self._send_json({"error": "Cross-origin API requests are not allowed."}, 403)
             return
-        if self._rate_limited():
+        if path == "/api/auth/login":
+            limited = self._rate_limited("auth-login", AUTH_LOGIN_RATE_LIMIT, AUTH_LOGIN_RATE_WINDOW)
+        elif path == "/api/auth/register":
+            limited = self._rate_limited("auth-register", AUTH_REGISTER_RATE_LIMIT, AUTH_REGISTER_RATE_WINDOW)
+        else:
+            limited = self._rate_limited()
+        if limited:
             self._send_json({"error": "Too many requests. Please wait before trying again."}, 429)
             return
-        if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
-            self._send_json({"error": "Content-Type must be application/json."}, 415)
+
+        if self.headers.get_all("Transfer-Encoding", []):
+            self.close_connection = True
+            self._send_json({"error": "Transfer-Encoding is not supported."}, 400)
             return
-        try:
-            length = int(self.headers.get("Content-Length", 0))
-        except ValueError:
-            length = 0
+        content_lengths = self.headers.get_all("Content-Length", [])
+        if len(content_lengths) != 1 or not re.fullmatch(r"[0-9]{1,7}", content_lengths[0].strip()):
+            self.close_connection = True
+            self._send_json({"error": "A single valid Content-Length header is required."}, 400)
+            return
+        length = int(content_lengths[0])
         if length <= 0 or length > MAX_BODY:
+            self.close_connection = True
             self._send_json({"error": "Request body missing or too large (1 MB max)."}, 400)
+            return
+        encodings = self.headers.get_all("Content-Encoding", [])
+        if any(value.strip().lower() != "identity" for value in encodings):
+            self.close_connection = True
+            self._send_json({"error": "Compressed request bodies are not supported."}, 415)
+            return
+        content_types = self.headers.get_all("Content-Type", [])
+        if len(content_types) != 1 or content_types[0].split(";", 1)[0].strip().lower() != "application/json":
+            self._send_json({"error": "Content-Type must be application/json."}, 415)
             return
         try:
             payload = json.loads(self.rfile.read(length).decode("utf-8"))
@@ -586,16 +657,37 @@ class Handler(SimpleHTTPRequestHandler):
         except urllib.error.URLError:
             self._send_json({"error": "Could not reach the AI provider. Check KODRIXA_API_BASE and your network."}, 502)
         except ValueError as e:
-            message = str(e) if str(e).startswith(("Missing or invalid", "Input is too long", "Unsupported", "Source and target")) else "The AI provider returned an unexpected response."
+            message = str(e) if str(e).startswith(("Missing or invalid", "Unexpected field", "Input is too long", "Unsupported", "Source and target")) else "The AI provider returned an unexpected response."
             status = 400 if message != "The AI provider returned an unexpected response." else 502
             self._send_json({"error": message}, status)
         except (KeyError, IndexError, TypeError, TimeoutError, OSError):
             self._send_json({"error": "The AI provider returned an unexpected response. Try again or check the model setting."}, 502)
 
 
+def validate_runtime_config(host=None):
+    """Fail closed when the development server is bound to a public interface."""
+    host = host if host is not None else os.environ.get("KODRIXA_HOST", "127.0.0.1")
+    try:
+        is_loopback = ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        is_loopback = host.lower() == "localhost"
+    if is_loopback:
+        return True
+    if os.environ.get("KODRIXA_COOKIE_SECURE") != "1":
+        raise RuntimeError("Public binding requires KODRIXA_COOKIE_SECURE=1 behind an HTTPS reverse proxy.")
+    configured_hosts = [
+        item.strip().strip("[]").lower()
+        for item in os.environ.get("KODRIXA_ALLOWED_HOSTS", "").split(",") if item.strip()
+    ]
+    if not configured_hosts or any(item in {"*", "0.0.0.0", "::"} for item in configured_hosts):
+        raise RuntimeError("Public binding requires explicit hostnames in KODRIXA_ALLOWED_HOSTS.")
+    return True
+
+
 def main():
     host = os.environ.get("KODRIXA_HOST", "127.0.0.1")
     port = int(os.environ.get("KODRIXA_PORT", "8000"))
+    validate_runtime_config(host)
     server = ThreadingHTTPServer((host, port), Handler)
     state = "LIVE AI configured" if configured() else "DEMO mode (set KODRIXA_API_KEY for live AI)"
     print("KODRIXA serving %s at http://%s:%d  [%s]" % (ROOT, host, port, state))

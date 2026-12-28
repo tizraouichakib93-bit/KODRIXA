@@ -47,7 +47,12 @@ For registration and sign-in, the browser first obtains a CSRF token, then submi
 - The per-process IP limiter is thread-safe and bounded. It allows at most 12 POST requests per IP in a 60-second window.
 - The provider URL must use HTTPS, except localhost development. Redirects are refused so the bearer key is not forwarded to a redirect destination.
 - Provider responses are capped at 512 KiB. Normalized model output is capped at 256 KiB and individual fields/lists are bounded.
-- The static server disables directory listings and blocks dotfiles and sensitive backend/configuration extensions.
+- The static server disables directory listings, decodes paths before checking them, blocks dotfiles, private directories, database/WAL files and sensitive backend/configuration extensions. The auth database path is rejected if it resolves inside the public `docs/` tree.
+- JSON API requests require a single valid `Content-Length`, reject chunked or compressed bodies, and reject unknown operation fields before provider calls.
+- Login and account creation have separate per-IP limits (5 sign-in attempts per 15 minutes; 3 registrations per hour), in addition to the general API limit. These in-memory limits are per process and must be supplemented at the reverse proxy for multi-worker deployments.
+- Responses add a restrictive Content Security Policy, same-origin isolation/resource policies and additional browser hardening headers. HSTS is emitted only when `KODRIXA_COOKIE_SECURE=1`; GitHub Pages documents carry a CSP meta policy because GitHub Pages does not expose arbitrary response-header configuration.
+- Public-interface binding fails closed unless secure cookies are enabled and explicit hostnames are configured. Secure-cookie mode rejects non-HTTPS Origin values.
+- Access logs omit query strings, and the HTTP response no longer identifies its Python implementation in the Server header.
 
 ## 4. Language support model
 
@@ -79,7 +84,7 @@ These checks improve response integrity, but they do **not** prove that generate
 1. GitHub Pages can serve the static frontend, but it cannot run the Python API. Live accounts and AI require the frontend and backend to be deployed under the same origin.
 2. Use HTTPS, set `KODRIXA_COOKIE_SECURE=1`, and set `KODRIXA_ALLOWED_HOSTS` to the public hostname (comma-separated hostnames only).
 3. Keep `KODRIXA_DB_PATH` on private persistent storage outside `docs/`, and configure backups.
-4. The built-in `ThreadingHTTPServer` is for learning/development, not a hardened production server. Put it behind a maintained HTTPS reverse proxy.
+4. The built-in `ThreadingHTTPServer` is for learning/development, not a hardened production server. Put it behind a maintained HTTPS reverse proxy, configure proxy-level connection/body timeouts and distributed IP/account throttling, and do not expose the development listener directly to the internet.
 5. The in-memory IP rate limiter is per process and does not coordinate multiple workers or servers. Add proxy-level distributed limits, per-account quotas, monitoring and alerting before a public launch.
 6. Email verification, password reset/recovery, MFA, project persistence, billing and production account support are not implemented yet.
 7. Restrict `KODRIXA_API_BASE` to a provider you trust and keep the provider key only in server environment variables.
