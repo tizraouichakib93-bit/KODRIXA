@@ -83,7 +83,7 @@ window.KX = window.KX || {};
       el.className = 'mode-note ' + (m === 'live' ? 'is-live' : 'is-demo');
       el.innerHTML = m === 'live'
         ? '<span class="mode-dot"></span><div><strong>Live AI backend.</strong> Requests are proxied by <code>backend/server.py</code>; the provider key stays on the server.</div>'
-        : '<span class="mode-dot"></span><div><strong>Demo mode — no AI connected.</strong> The local engine has verified demo profiles for 15 languages; the other 15 require Live AI. Run <code>python backend/server.py</code> with <code>KODRIXA_API_KEY</code> set to enable all 30 languages.</div>';
+        : '<span class="mode-dot"></span><div><strong>Demo mode — no AI connected.</strong> The local engine has verified demo patterns for the 15 supported languages. Run <code>python backend/server.py</code> with <code>KODRIXA_API_KEY</code> set to enable Live AI for these languages.</div>';
     };
     K.api.onMode(paint);
   }
