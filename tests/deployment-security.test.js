@@ -33,6 +33,13 @@ test("Redis uses a private ACL file and only the commands needed by the limiter"
   assert.match(compose, /user default reset on/);
   assert.match(compose, /-@all/);
   assert.match(compose, /~kodrixa:limits:\*/);
+  const aclLine = compose.split("\n").find((line) => line.includes("printf 'user default"));
+  const slashN = String.fromCharCode(92) + "n";
+  const doubleSlashN = String.fromCharCode(92, 92) + "n";
+  assert.ok(aclLine.includes("pexpire" + slashN + "'"), "ACL file must end with a real newline escape");
+  assert.ok(!aclLine.includes("pexpire" + doubleSlashN + "'"), "ACL file must not contain a literal backslash-n suffix");
+  assert.match(compose, /-@all/);
+  assert.match(compose, /~kodrixa:limits:\*/);
   assert.match(compose, /REDISCLI_AUTH:/);
   assert.ok(compose.includes('"$$KODRIXA_REDIS_PASSWORD"'), "Compose must defer secret expansion to the container shell");
   assert.doesNotMatch(compose, /redis-cli --user default -a/);
