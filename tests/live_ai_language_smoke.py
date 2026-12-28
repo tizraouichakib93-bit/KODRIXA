@@ -54,8 +54,8 @@ PROMPTS = {
     "julia": "A standalone Julia 1.x script using println.",
     "matlab": "A MATLAB-compatible script without toolboxes or local functions. It will run on GNU Octave, so use common MATLAB syntax and fprintf.",
     "objectivec": "Objective-C source with #import <stdio.h> and int main(void). Avoid Foundation; use puts or printf.",
-    "fsharp": "An F# script compatible with .NET 8 F# Interactive; use printfn.",
-    "vbnet": "A VB.NET console program compatible with .NET 8, Module Program, Sub Main, Option Strict On, Console.WriteLine.",
+    "fsharp": "An F# script compatible with .NET 10 F# Interactive; use printfn.",
+    "vbnet": "A VB.NET console program compatible with .NET 10, Module Program, Sub Main, Option Strict On, Console.WriteLine.",
     "groovy": "A standalone Groovy script; use println and ordinary mutable variables.",
 }
 
@@ -147,7 +147,7 @@ def main():
                         <Project Sdk="Microsoft.NET.Sdk">
                           <PropertyGroup>
                             <OutputType>Exe</OutputType>
-                            <TargetFramework>net8.0</TargetFramework>
+                            <TargetFramework>net10.0</TargetFramework>
                             <OptionStrict>On</OptionStrict>
                           </PropertyGroup>
                         </Project>
