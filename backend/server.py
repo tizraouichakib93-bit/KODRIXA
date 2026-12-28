@@ -224,11 +224,11 @@ class Handler(SimpleHTTPRequestHandler):
     def _rate_limited(self):
         now = time.monotonic()
         ip = self.client_address[0]
-    if ip not in RATE_BUCKETS and len(RATE_BUCKETS) >= MAX_RATE_BUCKETS:
-        oldest = next(iter(RATE_BUCKETS), None)
-        if oldest is not None:
-            RATE_BUCKETS.pop(oldest, None)
-    bucket = RATE_BUCKETS[ip]
+        if ip not in RATE_BUCKETS and len(RATE_BUCKETS) >= MAX_RATE_BUCKETS:
+            oldest = next(iter(RATE_BUCKETS), None)
+            if oldest is not None:
+                RATE_BUCKETS.pop(oldest, None)
+        bucket = RATE_BUCKETS[ip]
         while bucket and now - bucket[0] > RATE_WINDOW:
             bucket.popleft()
         if len(bucket) >= RATE_LIMIT:
