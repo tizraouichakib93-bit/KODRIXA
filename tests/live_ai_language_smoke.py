@@ -69,6 +69,17 @@ def run(command, cwd=None, timeout=120):
         "GOROOT", "GOPATH", "JULIA_DEPOT_PATH",
     )
     safe_env = {key: os.environ[key] for key in allowed_env if key in os.environ}
+    if cwd:
+        isolated_home = pathlib.Path(cwd) / ".kodrixa-home"
+        isolated_tmp = pathlib.Path(cwd) / ".kodrixa-tmp"
+        isolated_home.mkdir(exist_ok=True)
+        isolated_tmp.mkdir(exist_ok=True)
+        safe_env["HOME"] = str(isolated_home)
+        safe_env["TMPDIR"] = str(isolated_tmp)
+        safe_env["TEMP"] = str(isolated_tmp)
+        safe_env["TMP"] = str(isolated_tmp)
+        safe_env["DOTNET_CLI_HOME"] = str(isolated_home)
+        safe_env["NUGET_PACKAGES"] = str(isolated_tmp / "nuget")
     result = subprocess.run(command, cwd=str(cwd) if cwd else None, env=safe_env,
                             text=True, capture_output=True, timeout=timeout)
     if result.returncode:
