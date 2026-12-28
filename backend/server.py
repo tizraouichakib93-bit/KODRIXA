@@ -200,47 +200,68 @@ def _model_line(value):
     return line
 
 
-def normalize(op, result):
+def normalize(op, result, source_code=None):
     """Validate and bound model output before it reaches the browser."""
     if not isinstance(result, dict):
         raise ValueError("The AI provider response must be an object.")
+    source_lines = source_code.splitlines() if isinstance(source_code, str) else []
     if op == "generate":
         code = _model_text(result.get("code"), "code", 100000, required=True)
         notes = [_model_text(x, "note", 500) for x in _model_list(result.get("notes"), "notes", 20)]
         return {"code": code, "notes": notes}
     if op == "translate":
-        code = _model_text(result.get("code"), "translated code", 100000, required=True)
+        # An empty translation is valid only when the model explains why equivalence
+        # cannot be preserved. Do not turn that honest limitation into a generic error.
+        code = _model_text(result.get("code"), "translated code", 100000)
         limitations = [
-            _model_text(x, "limitation", 1000)
+            _model_text(x, "limitation", 1000, required=True)
             for x in _model_list(result.get("limitations"), "limitations", 40)
         ]
         note = _model_text(result.get("note"), "translation note", 1000)
+        if not code.strip() and not limitations:
+            raise ValueError("The AI provider returned no translation and no limitation report.")
         return {"code": code, "limitations": limitations, "note": note}
     if op == "debug":
         issues = []
         for item in _model_list(result.get("issues"), "issues", 100):
             if not isinstance(item, dict):
                 raise ValueError("The AI provider returned an invalid issue.")
+            line = _model_line(item.get("line", 0))
+            if source_lines and line > len(source_lines):
+                raise ValueError("The AI provider returned an out-of-range issue line.")
             severity = str(item.get("severity", "error")).lower()
             issues.append({
-                "line": _model_line(item.get("line", 0)),
+                "line": line,
                 "severity": "warning" if severity == "warning" else "error",
                 "title": _model_text(item.get("title", "Issue"), "issue title", 200),
-                "detail": _model_text(item.get("detail"), "issue detail", 2000),
+                "detail": _model_text(item.get("detail"), "issue detail", 2000, required=True),
             })
         fixed = _model_text(result.get("fixedCode"), "fixed code", 100000, required=True)
         return {"issues": issues, "fixedCode": fixed}
     if op == "explain":
         items = []
+        seen_lines = set()
         for item in _model_list(result.get("items"), "explanation items", 500):
             if not isinstance(item, dict):
                 raise ValueError("The AI provider returned an invalid explanation item.")
+            line = _model_line(item.get("line", 0))
+            code_line = _model_text(item.get("code"), "explained code line", 2000, required=True)
+            if source_lines:
+                if line < 1 or line > len(source_lines) or not source_lines[line - 1].strip():
+                    raise ValueError("The AI provider returned an invalid explanation line.")
+                if line in seen_lines or code_line.strip() != source_lines[line - 1].strip():
+                    raise ValueError("The AI provider returned duplicate or mismatched explanation lines.")
+                seen_lines.add(line)
             items.append({
-                "line": _model_line(item.get("line", 0)),
-                "code": _model_text(item.get("code"), "explained code line", 2000),
+                "line": line,
+                "code": code_line,
                 "text": _model_text(item.get("text"), "explanation", 2000, required=True),
                 "tag": _model_text(item.get("tag", "Step"), "explanation tag", 60),
             })
+        if source_lines:
+            required_lines = {i for i, line in enumerate(source_lines, 1) if line.strip()}
+            if seen_lines != required_lines:
+                raise ValueError("The AI provider returned an incomplete line-by-line explanation.")
         summary = _model_text(result.get("summary"), "explanation summary", 2000, required=True)
         return {"items": items, "summary": summary}
     raise ValueError("Unsupported operation.")
@@ -500,7 +521,7 @@ class Handler(SimpleHTTPRequestHandler):
             result = call_provider(op, payload)
             if not isinstance(result, dict):
                 raise ValueError("Provider response must be a JSON object.")
-            normalized = normalize(op, result)
+            normalized = normalize(op, result, payload.get("code") if op in ("debug", "explain") else None)
             encoded = json.dumps(normalized, ensure_ascii=False).encode("utf-8")
             if len(encoded) > MAX_MODEL_OUTPUT_BYTES:
                 raise ValueError("The AI provider output is too large.")
