@@ -20,6 +20,7 @@ import os
 import re
 import sys
 import time
+import hashlib
 import secrets
 import hmac
 import ipaddress

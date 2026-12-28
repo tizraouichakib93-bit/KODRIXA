@@ -59,7 +59,7 @@ services:
       - -ec
       - |
         umask 077
-        printf 'user default on >%s ~kodrixa:limits:* +ping +time +eval +client|setinfo +zremrangebyscore +zcard +zrange +zadd +pexpire\\n' "$KODRIXA_REDIS_PASSWORD" > /tmp/users.acl
+        printf 'user default on >%s ~kodrixa:limits:* +ping +time +eval +client|setinfo +zremrangebyscore +zcard +zrange +zadd +pexpire\\n' "$$KODRIXA_REDIS_PASSWORD" > /tmp/users.acl
         exec redis-server --appendonly yes --save 60 1000 --maxmemory 128mb --maxmemory-policy noeviction --aclfile /tmp/users.acl --protected-mode yes
     volumes:
       - redis_data:/data

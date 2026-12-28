@@ -20,6 +20,7 @@ test("only the HTTPS edge publishes public host ports", () => {
   assert.doesNotMatch(app, /^\s+ports:/m, "the API must not publish port 8000");
   assert.doesNotMatch(redis, /^\s+ports:/m, "Redis must not publish port 6379");
   assert.match(redis, /internal: true|ipv4_address: 172\.31\.0\.4/);
+  assert.doesNotMatch(redis, /KODRIXA_API_KEY|KODRIXA_SMTP_PASSWORD|KODRIXA_MFA_ENCRYPTION_KEY/);
   assert.match(caddy, /"80:80"/);
   assert.match(caddy, /"443:443"/);
   assert.match(caddy, /"443:443\/udp"/);
@@ -30,6 +31,7 @@ test("Redis uses a private ACL file and only the commands needed by the limiter"
   assert.match(compose, /--aclfile \/tmp\/users\.acl/);
   assert.match(compose, /~kodrixa:limits:\*/);
   assert.match(compose, /REDISCLI_AUTH:/);
+  assert.ok(compose.includes('"$$KODRIXA_REDIS_PASSWORD"'), "Compose must defer secret expansion to the container shell");
   assert.doesNotMatch(compose, /redis-cli --user default -a/);
   assert.doesNotMatch(compose, /--requirepass/);
   assert.match(compose, /tmpfs:[\s\S]*\/tmp:rw,noexec,nosuid,nodev/);
