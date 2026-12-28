@@ -17,6 +17,10 @@ test("only the HTTPS edge publishes public host ports", () => {
   const caddy = compose.slice(caddyStart, compose.indexOf("\nnetworks:"));
 
   assert.match(app, /expose:\s*\n\s*- "8000"/);
+  assert.match(compose, /volume-init:[\s\S]*chown -R 10001:10001 \/app-data \/redis-data/);
+  assert.match(app, /volume-init:[\s\S]*service_completed_successfully/);
+  assert.match(redis, /user: "10001:10001"/);
+  assert.match(redis, /volume-init:[\s\S]*service_completed_successfully/);
   assert.doesNotMatch(app, /^\s+ports:/m, "the API must not publish port 8000");
   assert.doesNotMatch(redis, /^\s+ports:/m, "Redis must not publish port 6379");
   assert.match(redis, /internal: true|ipv4_address: 172\.31\.0\.4/);
