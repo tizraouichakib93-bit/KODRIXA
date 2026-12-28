@@ -30,6 +30,9 @@ class AuthStore:
         parent = os.path.dirname(os.path.abspath(path))
         os.makedirs(parent, mode=0o700, exist_ok=True)
         with self._db() as db:
+            # WAL lets concurrent request threads read while a short write is active.
+            db.execute("PRAGMA journal_mode = WAL")
+            db.execute("PRAGMA synchronous = NORMAL")
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS users (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -46,6 +49,7 @@ class AuthStore:
                     created_at INTEGER NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
+                CREATE INDEX IF NOT EXISTS sessions_user_created ON sessions(user_id, created_at DESC);
             """)
         try:
             os.chmod(self.path, 0o600)
@@ -56,6 +60,7 @@ class AuthStore:
         db = sqlite3.connect(self.path, timeout=10)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys = ON")
+        db.execute("PRAGMA busy_timeout = 10000")
         return db
 
     @contextmanager
@@ -103,7 +108,7 @@ class AuthStore:
         if not isinstance(email, str) or not isinstance(password, str):
             return None
         email = email.strip().lower()
-        if len(password) > 128:
+        if not email or len(email) > 320 or len(password) > 128:
             return None
         with self._db() as db:
             row = db.execute("SELECT id,email,password_hash,password_salt FROM users WHERE email=?",
@@ -123,6 +128,13 @@ class AuthStore:
         now = int(time.time())
         with self._db() as db:
             db.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
+            # Bound session growth if a user repeatedly signs in on new devices.
+            db.execute(
+                "DELETE FROM sessions WHERE user_id=? AND token_hash IN ("
+                "SELECT token_hash FROM sessions WHERE user_id=? "
+                "ORDER BY created_at DESC LIMIT -1 OFFSET 9)",
+                (user_id, user_id),
+            )
             db.execute(
                 "INSERT INTO sessions(token_hash,user_id,csrf_token,expires_at,created_at) VALUES(?,?,?,?,?)",
                 (hashlib.sha256(token.encode()).hexdigest(), user_id, csrf, now + SESSION_TTL, now),
