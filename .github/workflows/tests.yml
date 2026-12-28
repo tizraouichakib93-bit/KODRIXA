@@ -28,7 +28,7 @@ jobs:
       - name: Run frontend and generated-code tests
         run: node --test tests/*.test.js
       - name: Compile backend modules
-        run: python -m py_compile backend/*.py
+        run: python -m py_compile backend/*.py tests/*.py
       - name: Run backend and authentication tests
         run: python -m unittest discover -s tests -v
 
