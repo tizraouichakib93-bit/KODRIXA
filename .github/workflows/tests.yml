@@ -18,7 +18,11 @@ jobs:
           node-version: "22"
       - name: Check frontend JavaScript syntax
         run: find docs/js -type f -name '*.js' -print0 | xargs -0 -n1 node --check
-      - name: Run frontend generation smoke tests
+      - name: Install runtime toolchains for generated-code tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc g++ default-jdk golang-go rustc php-cli ruby-full mono-mcs sqlite3
+      - name: Run frontend and generated-code tests
         run: node --test tests/*.test.js
       - name: Compile backend modules
         run: python -m py_compile backend/*.py
