@@ -56,6 +56,8 @@ KODRIXA/
 
 The frontend folder is named `docs/` because GitHub Pages can only serve from the repository root or a `docs/` folder — this keeps the live URL clean.
 
+See [Architecture and Security](docs/ARCHITECTURE.md) for the component map, request flow, security boundaries, performance decisions and deployment limitations.
+
 ## Quick start
 
 ### 1. Clone
@@ -139,4 +141,4 @@ Open `account.html` to create an account or sign in. Passwords must be 12–128 
 
 ## Code generation quality
 
-The live generation prompt now includes explicit quality requirements: implement the requested behavior rather than a generic demo, use meaningful names, prefer mutable variables for changing/input values, reserve constants for genuinely immutable configuration, validate input, handle edge cases, include imports and entry points, and avoid placeholders. Translation prompts preserve mutability semantics. In demo mode, unrecognized free-form requests are rejected honestly instead of being presented as complete programs. The model can still make mistakes; generated code must be reviewed and compiled/tested before use.
+The live generation prompt now includes explicit quality requirements: implement the requested behavior rather than a generic demo, use meaningful names, prefer mutable variables for changing/input values, reserve constants for genuinely immutable configuration, validate input, handle edge cases, include imports and entry points, and avoid placeholders. Translation prompts preserve mutability semantics. In demo mode, unrecognized free-form requests are rejected honestly instead of being presented as complete programs. The model can still make mistakes; generated code must be reviewed and compiled/tested before use. The backend also bounds model output, validates debugger line ranges, and rejects incomplete or mismatched line-by-line explanations. These checks improve response integrity but do not replace compilation and language-specific tests.
