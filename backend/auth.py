@@ -16,6 +16,7 @@ SCRYPT_N = 1 << 14
 SCRYPT_R = 8
 SCRYPT_P = 1
 SESSION_TTL = 7 * 24 * 60 * 60
+DUMMY_SALT = b"KODRIXA-DUMMY-SALT"
 EMAIL_RE = re.compile(r"^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,63}$")
 
 
@@ -102,10 +103,14 @@ class AuthStore:
         if not isinstance(email, str) or not isinstance(password, str):
             return None
         email = email.strip().lower()
+        if len(password) > 128:
+            return None
         with self._db() as db:
             row = db.execute("SELECT id,email,password_hash,password_salt FROM users WHERE email=?",
                              (email,)).fetchone()
-        if row is None or len(password) > 128:
+        if row is None:
+            # Perform comparable password work to reduce account-enumeration timing leaks.
+            self._password(password, DUMMY_SALT)
             return None
         candidate = self._password(password, row["password_salt"])
         if not hmac.compare_digest(candidate, row["password_hash"]):
