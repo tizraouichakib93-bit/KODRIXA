@@ -231,15 +231,11 @@ def _model_list(value, field, maximum):
 
 
 def _model_line(value):
-    try:
-        if isinstance(value, bool):
-            raise ValueError
-        line = int(value or 0)
-    except (TypeError, ValueError, OverflowError):
+    # The response contract requires an actual JSON integer; do not silently
+    # truncate floats or coerce strings into misleading line references.
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise ValueError("The AI provider returned an invalid line number.")
-    if line < 0:
-        raise ValueError("The AI provider returned an invalid line number.")
-    return line
+    return value
 
 
 def normalize(op, result, source_code=None):
