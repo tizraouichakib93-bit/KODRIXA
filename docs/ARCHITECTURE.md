@@ -10,7 +10,7 @@ This document describes the current implementation on `main` and the deployment 
 | Browser modules | `docs/js/` | Page controllers, language registry, local demo engine, editor and same-origin API client |
 | HTTP boundary | `backend/server.py` | Static assets, API routing, origin/host checks, request limits, rate limiting and response validation |
 | Identity and sessions | `backend/auth.py` | SQLite users, password hashing, opaque sessions, CSRF values and session cleanup |
-| AI provider boundary | `backend/server.py` (`call_provider`) | Server-side credentials, provider request timeout, redirect refusal, response-size limit and JSON parsing |
+| AI provider boundary | `backend/server.py` (`call_provider`) | Server-side credentials, provider timeout, redirect refusal, response-size limit, strict JSON parsing and a bounded provider-concurrency gate |
 
 The frontend never receives the provider API key. Live AI requests use the same-origin `/api/*` endpoints and require an authenticated session. The local demo engine remains available for supported local patterns; it is not presented as a full natural-language model.
 
@@ -42,10 +42,11 @@ For registration and sign-in, the browser first obtains a CSRF token, then submi
 - Session tokens are random, are sent in an HttpOnly cookie, and are stored in SQLite only as SHA-256 hashes.
 - Session cookies use `SameSite=Strict`; enable `KODRIXA_COOKIE_SECURE=1` when served over HTTPS.
 - Sessions expire after seven days. The store retains at most ten active sessions per user.
-- State-changing API requests must include a matching `Origin` and use a hostname in `KODRIXA_ALLOWED_HOSTS`. Missing or cross-origin values are rejected.
+- State-changing API requests must include a matching `Origin` and use a hostname in `KODRIXA_ALLOWED_HOSTS`. Missing or cross-origin values are rejected. The allowlist parser accepts only explicit DNS hostnames/IP addresses; wildcard entries, unspecified addresses, schemes, paths and ports fail closed even on loopback bindings.
 - AI routes require an authenticated session and a session-bound CSRF token.
+- Upstream AI calls are separately limited to eight concurrent requests process-wide. When all provider slots are occupied, the API returns `503` with `Retry-After` instead of allowing long provider waits to consume every available request worker.
 - JSON request bodies are capped at 1 MB. Inputs are length-checked and language identifiers are allowlisted.
-- The per-process IP limiter is thread-safe and bounded. It allows at most 12 POST requests per IP in a 60-second window.
+- The per-process IP limiter is thread-safe and bounded. It allows at most 12 POST requests per IP in a 60-second window. Its bounded LRU bucket map retains recently active clients and evicts the least-recently-used identity when full.
 - The provider URL must use HTTPS, except localhost development. Redirects are refused so the bearer key is not forwarded to a redirect destination.
 - Provider responses are capped at 512 KiB. Normalized model output is capped at 256 KiB and individual fields/lists are bounded.
 - The static server disables directory listings, decodes paths before checking them, blocks dotfiles, private directories, database/WAL files and sensitive backend/configuration extensions. The auth database path is rejected if it resolves inside the public `docs/` tree.
@@ -83,7 +84,8 @@ These checks improve response integrity, but they do **not** prove that generate
 
 - SQLite WAL mode allows concurrent reads while short writes are in progress; a busy timeout reduces transient lock failures.
 - Indexes support session expiry cleanup and per-user session lookup.
-- The shared in-memory rate-limit buckets are protected by a lock because the HTTP server handles requests concurrently.
+- The shared in-memory LRU rate-limit buckets are protected by a lock because the HTTP server handles requests concurrently; eviction remains bounded at 5,000 identities.
+- A non-blocking provider semaphore caps upstream concurrency at eight, keeping long external calls from starving all request workers and bounding concurrent provider-response memory.
 - Request, provider-response and model-output limits bound memory use at the API boundary.
 - The implementation uses Python's standard library to keep setup small and dependencies minimal.
 

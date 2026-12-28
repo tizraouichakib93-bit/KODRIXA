@@ -89,7 +89,9 @@
   };
 
   function icon(name, className = 'icon') {
-    return '<svg class="' + className + '" aria-hidden="true"><use href="#' + name + '"/></svg>';
+    const safeName = /^[a-z][a-z0-9-]{0,39}$/i.test(String(name || '')) ? String(name) : 'i-info';
+    const safeClass = /^[a-z][a-z0-9 _-]{0,39}$/i.test(String(className || '')) ? String(className) : 'icon';
+    return '<svg class="' + safeClass + '" aria-hidden="true"><use href="#' + safeName + '"/></svg>';
   }
 
   function delay(ms) {

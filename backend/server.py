@@ -25,7 +25,7 @@ import hmac
 import ipaddress
 import threading
 from http.cookies import SimpleCookie
-from collections import defaultdict, deque
+from collections import OrderedDict, deque
 from urllib.parse import unquote, urlsplit
 import urllib.error
 import urllib.request
@@ -49,15 +49,17 @@ AI_USER_RATE_LIMIT = 20
 AI_USER_RATE_WINDOW = 60
 MAX_RATE_BUCKETS = 5000
 MAX_CONCURRENT_REQUESTS = 64
+MAX_CONCURRENT_PROVIDER_REQUESTS = 8
 CLIENT_SOCKET_TIMEOUT = 10
-RATE_BUCKETS = defaultdict(deque)
+RATE_BUCKETS = OrderedDict()
 RATE_LOCK = threading.Lock()
+PROVIDER_SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT_PROVIDER_REQUESTS)
 MAX_PROVIDER_RESPONSE_BYTES = 512 * 1024
 MAX_MODEL_OUTPUT_BYTES = 256 * 1024
 SECURITY_CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; "
-    "base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+    "img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'none'; "
+    "manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 )
 
 
@@ -71,6 +73,37 @@ def validate_auth_db_path(path, web_root=ROOT):
     except ValueError:
         pass
     return path
+
+
+def parse_allowed_hosts(value):
+    """Parse a strict hostname/IP allowlist; wildcard, ports and URL syntax are invalid."""
+    if not isinstance(value, str) or not value.strip():
+        raise RuntimeError("KODRIXA_ALLOWED_HOSTS must contain explicit hostnames or IP addresses.")
+    entries = value.split(",")
+    if any(not entry.strip() for entry in entries):
+        raise RuntimeError("KODRIXA_ALLOWED_HOSTS contains an empty entry.")
+    allowed = set()
+    label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    hostname_pattern = re.compile(r"^(?:" + label + r")(?:\." + label + r")*$")
+    for entry in entries:
+        host = entry.strip()
+        if host.startswith("[") and host.endswith("]"):
+            host = host[1:-1]
+        if host.endswith("."):
+            host = host[:-1]
+        host = host.lower()
+        if host in {"*", "0.0.0.0", "::"}:
+            raise RuntimeError("KODRIXA_ALLOWED_HOSTS cannot contain wildcard or unspecified addresses.")
+        try:
+            normalized = ipaddress.ip_address(host).compressed
+        except ValueError:
+            if len(host) > 253 or not hostname_pattern.fullmatch(host):
+                raise RuntimeError("KODRIXA_ALLOWED_HOSTS entries must be hostnames or IP addresses without ports or URLs.")
+            normalized = host
+        allowed.add(normalized)
+    if not allowed:
+        raise RuntimeError("KODRIXA_ALLOWED_HOSTS must not be empty.")
+    return allowed
 
 
 AUTH_DB = validate_auth_db_path(
@@ -521,17 +554,16 @@ class Handler(SimpleHTTPRequestHandler):
                 return False
             configured = os.environ.get("KODRIXA_ALLOWED_HOSTS")
             if configured is not None:
-                allowed = {part.strip().strip("[]").lower()
-                           for part in configured.split(",") if part.strip()}
+                allowed = parse_allowed_hosts(configured)
             else:
                 allowed = {"localhost", "127.0.0.1", "::1"}
                 bind_host = os.environ.get("KODRIXA_HOST", "127.0.0.1").strip("[]").lower()
                 if bind_host not in ("0.0.0.0", "::", ""):
-                    allowed.add(bind_host)
+                    allowed.update(parse_allowed_hosts(bind_host))
             if os.environ.get("KODRIXA_COOKIE_SECURE") == "1" and parsed.scheme != "https":
                 return False
-            return host_parts.hostname.lower() in allowed
-        except ValueError:
+            return host_parts.hostname.rstrip(".").lower() in allowed
+        except (ValueError, RuntimeError):
             return False
 
     def _rate_limited(self, scope="api", limit=RATE_LIMIT, window=RATE_WINDOW, identity=None):
@@ -539,11 +571,14 @@ class Handler(SimpleHTTPRequestHandler):
         bucket_identity = identity if identity is not None else self.client_address[0]
         bucket_key = (str(bucket_identity), scope)
         with RATE_LOCK:
-            if bucket_key not in RATE_BUCKETS and len(RATE_BUCKETS) >= MAX_RATE_BUCKETS:
-                oldest = next(iter(RATE_BUCKETS), None)
-                if oldest is not None:
-                    RATE_BUCKETS.pop(oldest, None)
-            bucket = RATE_BUCKETS[bucket_key]
+            bucket = RATE_BUCKETS.get(bucket_key)
+            if bucket is None:
+                bucket = deque()
+                RATE_BUCKETS[bucket_key] = bucket
+                if len(RATE_BUCKETS) > MAX_RATE_BUCKETS:
+                    RATE_BUCKETS.popitem(last=False)
+            else:
+                RATE_BUCKETS.move_to_end(bucket_key)
             while bucket and now - bucket[0] >= window:
                 bucket.popleft()
             if len(bucket) >= limit:
@@ -818,14 +853,24 @@ class Handler(SimpleHTTPRequestHandler):
             return
         try:
             validate_payload(op, payload)
-            result = call_provider(op, payload)
-            if not isinstance(result, dict):
-                raise ValueError("Provider response must be a JSON object.")
-            normalized = normalize(op, result, payload.get("code") if op in ("debug", "explain") else None)
-            encoded = json.dumps(normalized, ensure_ascii=False).encode("utf-8")
-            if len(encoded) > MAX_MODEL_OUTPUT_BYTES:
-                raise ValueError("The AI provider output is too large.")
-            self._send_json(normalized)
+            if not PROVIDER_SLOTS.acquire(blocking=False):
+                self._send_json(
+                    {"error": "The AI service is busy. Please retry shortly."},
+                    503,
+                    headers=[("Retry-After", "5")],
+                )
+                return
+            try:
+                result = call_provider(op, payload)
+                if not isinstance(result, dict):
+                    raise ValueError("Provider response must be a JSON object.")
+                normalized = normalize(op, result, payload.get("code") if op in ("debug", "explain") else None)
+                encoded = json.dumps(normalized, ensure_ascii=False).encode("utf-8")
+                if len(encoded) > MAX_MODEL_OUTPUT_BYTES:
+                    raise ValueError("The AI provider output is too large.")
+                self._send_json(normalized)
+            finally:
+                PROVIDER_SLOTS.release()
         except urllib.error.HTTPError as e:
             self._send_json({"error": "The AI provider rejected the request (HTTP %d). Check the server key, base URL and model." % e.code}, 502)
         except urllib.error.URLError:
@@ -839,21 +884,20 @@ class Handler(SimpleHTTPRequestHandler):
 
 
 def validate_runtime_config(host=None):
-    """Fail closed when the development server is bound to a public interface."""
+    """Fail closed when server binding or allowed-host configuration is unsafe."""
     host = host if host is not None else os.environ.get("KODRIXA_HOST", "127.0.0.1")
     try:
         is_loopback = ipaddress.ip_address(host.strip("[]")).is_loopback
     except ValueError:
         is_loopback = host.lower() == "localhost"
+
+    configured = os.environ.get("KODRIXA_ALLOWED_HOSTS")
+    configured_hosts = parse_allowed_hosts(configured) if configured is not None else set()
     if is_loopback:
         return True
     if os.environ.get("KODRIXA_COOKIE_SECURE") != "1":
         raise RuntimeError("Public binding requires KODRIXA_COOKIE_SECURE=1 behind an HTTPS reverse proxy.")
-    configured_hosts = [
-        item.strip().strip("[]").lower()
-        for item in os.environ.get("KODRIXA_ALLOWED_HOSTS", "").split(",") if item.strip()
-    ]
-    if not configured_hosts or any(item in {"*", "0.0.0.0", "::"} for item in configured_hosts):
+    if not configured_hosts:
         raise RuntimeError("Public binding requires explicit hostnames in KODRIXA_ALLOWED_HOSTS.")
     return True
 

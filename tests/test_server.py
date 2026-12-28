@@ -89,6 +89,7 @@ class PayloadValidationTests(unittest.TestCase):
         self.assertEqual(server.BoundedThreadingHTTPServer.request_queue_size, 64)
         self.assertEqual(server.MAX_CONCURRENT_REQUESTS, 64)
         self.assertEqual(server.CLIENT_SOCKET_TIMEOUT, 10)
+        self.assertEqual(server.MAX_CONCURRENT_PROVIDER_REQUESTS, 8)
 
     def test_account_rate_limit_is_shared_across_different_client_ips(self):
         with server.RATE_LOCK:
@@ -580,6 +581,8 @@ class AuthenticationRouteIntegrationTests(unittest.TestCase):
         values = {name.lower(): value for name, value in headers}
         self.assertIn("default-src 'self'", values["content-security-policy"])
         self.assertIn("frame-ancestors 'none'", values["content-security-policy"])
+        self.assertIn("frame-src 'none'", values["content-security-policy"])
+        self.assertIn("manifest-src 'self'", values["content-security-policy"])
         self.assertEqual(values["x-content-type-options"], "nosniff")
         self.assertEqual(values["x-frame-options"], "DENY")
         self.assertEqual(values["referrer-policy"], "strict-origin-when-cross-origin")
@@ -728,6 +731,72 @@ class AuthenticationStoreTests(unittest.TestCase):
             ).fetchone()["count"]
         self.assertEqual(count, 10)
 
+
+
+
+class HostAllowlistConfigTests(unittest.TestCase):
+    def setUp(self):
+        self.previous = os.environ.get("KODRIXA_ALLOWED_HOSTS")
+
+    def tearDown(self):
+        if self.previous is None:
+            os.environ.pop("KODRIXA_ALLOWED_HOSTS", None)
+        else:
+            os.environ["KODRIXA_ALLOWED_HOSTS"] = self.previous
+
+    def test_wildcard_and_url_like_host_entries_fail_closed_even_on_loopback(self):
+        for value in ("*", "0.0.0.0", "::", "app.example.com:443",
+                      "https://app.example.com", "app.example.com/path", ""):
+            with self.subTest(value=value):
+                os.environ["KODRIXA_ALLOWED_HOSTS"] = value
+                with self.assertRaises(RuntimeError):
+                    server.validate_runtime_config("127.0.0.1")
+
+    def test_explicit_hostnames_and_ip_addresses_are_normalized(self):
+        os.environ["KODRIXA_ALLOWED_HOSTS"] = "App.Example.com,127.0.0.1,[::1]"
+        self.assertEqual(
+            server.parse_allowed_hosts(os.environ["KODRIXA_ALLOWED_HOSTS"]),
+            {"app.example.com", "127.0.0.1", "::1"},
+        )
+        self.assertTrue(server.validate_runtime_config("127.0.0.1"))
+
+
+class BoundedResourceTests(unittest.TestCase):
+    def test_provider_semaphore_has_a_fixed_nonblocking_capacity(self):
+        acquired = []
+        try:
+            for _ in range(server.MAX_CONCURRENT_PROVIDER_REQUESTS):
+                self.assertTrue(server.PROVIDER_SLOTS.acquire(blocking=False))
+                acquired.append(True)
+            self.assertFalse(server.PROVIDER_SLOTS.acquire(blocking=False))
+        finally:
+            for _ in acquired:
+                server.PROVIDER_SLOTS.release()
+
+    def test_rate_limit_buckets_are_bounded_and_refresh_active_entries(self):
+        original_max = server.MAX_RATE_BUCKETS
+        try:
+            server.MAX_RATE_BUCKETS = 2
+            with server.RATE_LOCK:
+                server.RATE_BUCKETS.clear()
+            def handler(ip):
+                instance = object.__new__(server.Handler)
+                instance.client_address = (ip, 1000)
+                return instance
+            first, second, third = handler("192.0.2.1"), handler("192.0.2.2"), handler("192.0.2.3")
+            self.assertFalse(first._rate_limited(limit=10))
+            self.assertFalse(second._rate_limited(limit=10))
+            self.assertFalse(first._rate_limited(limit=10))
+            self.assertFalse(third._rate_limited(limit=10))
+            with server.RATE_LOCK:
+                self.assertEqual(len(server.RATE_BUCKETS), 2)
+                self.assertIn(("192.0.2.1", "api"), server.RATE_BUCKETS)
+                self.assertIn(("192.0.2.3", "api"), server.RATE_BUCKETS)
+                self.assertNotIn(("192.0.2.2", "api"), server.RATE_BUCKETS)
+        finally:
+            server.MAX_RATE_BUCKETS = original_max
+            with server.RATE_LOCK:
+                server.RATE_BUCKETS.clear()
 
 if __name__ == "__main__":
     unittest.main()
