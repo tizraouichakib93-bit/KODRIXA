@@ -29,6 +29,9 @@ test("only the HTTPS edge publishes public host ports", () => {
 test("Redis uses a private ACL file and only the commands needed by the limiter", () => {
   const compose = read("compose.yaml");
   assert.match(compose, /--aclfile \/tmp\/users\.acl/);
+  assert.match(compose, /image: redis:7\\.4-alpine/);
+  assert.match(compose, /user default reset on/);
+  assert.match(compose, /-@all/);
   assert.match(compose, /~kodrixa:limits:\*/);
   assert.match(compose, /REDISCLI_AUTH:/);
   assert.ok(compose.includes('"$$KODRIXA_REDIS_PASSWORD"'), "Compose must defer secret expansion to the container shell");
