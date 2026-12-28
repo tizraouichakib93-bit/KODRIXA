@@ -96,8 +96,87 @@ window.KX = window.KX || {};
       type: [], builtin: ['class', 'id', 'href', 'src', 'alt', 'type', 'name', 'value', 'placeholder', 'style', 'width', 'height', 'charset', 'content', 'rel', 'media', 'target', 'role', 'aria-label']
     }, { blurb: 'Markup: generation + explanation full; debugging structural; not translatable.' })
   ];
+  // These additional languages are available through the authenticated live AI backend.
+  // The local demo synthesizer has no verified emitter for them yet, so it must decline
+  // rather than inventing source code in demo mode.
+  const aiLanguage = (id, name, ext, mime, comment, keywords, types, builtins, blurb) =>
+    L(id, name, ext, mime, 'c',
+      { gen: 'full', translate: 'full', debug: 'full', explain: 'full' },
+      { line: comment, block: true, strings: ['"', "'"], kw: keywords || [], type: types || [], builtin: builtins || [] },
+      { aiOnly: true, blurb: blurb || 'Live AI support. Local demo generation and structural translation are not enabled yet.' });
+
+  LANGS.push(
+    aiLanguage('dart', 'Dart', 'dart', 'text/x-dart', '//',
+      ['abstract','as','assert','async','await','break','case','catch','class','const','continue','default','do','else','enum','extends','factory','false','final','finally','for','if','implements','import','in','is','late','new','null','of','on','operator','rethrow','return','static','super','switch','this','throw','true','try','var','void','while','with'],
+      ['int','double','num','String','bool','List','Map','Set','Future','Stream','Object'],
+      ['print','length','add','remove','map','where','fold','parse','toString']),
+    aiLanguage('scala', 'Scala', 'scala', 'text/x-scala', '//',
+      ['abstract','case','catch','class','def','do','else','extends','false','final','finally','for','forSome','if','implicit','import','lazy','match','new','null','object','override','package','private','protected','return','sealed','super','this','throw','trait','try','true','type','val','var','while','with','yield'],
+      ['Int','Long','Double','Float','Boolean','String','Unit','List','Vector','Map','Set','Option','Either'],
+      ['println','require','assert','map','filter','fold','foreach']),
+    aiLanguage('r', 'R', 'r', 'text/x-rsrc', '#',
+      ['function','if','else','for','while','repeat','in','next','break','TRUE','FALSE','NULL','NA','NaN','Inf'],
+      ['integer','numeric','character','logical','data.frame','matrix','list','factor'],
+      ['print','cat','length','seq','c','mean','median','sum','sd','read.csv','write.csv']),
+    aiLanguage('lua', 'Lua', 'lua', 'text/x-lua', '--',
+      ['and','break','do','else','elseif','end','false','for','function','goto','if','in','local','nil','not','or','repeat','return','then','true','until','while'],
+      ['nil','boolean','number','string','table','function','thread','userdata'],
+      ['print','pairs','ipairs','tonumber','tostring','type','table.insert','table.sort','math.floor','math.random']),
+    aiLanguage('perl', 'Perl', 'pl', 'text/x-perl', '#',
+      ['my','our','local','sub','return','if','elsif','else','unless','while','until','for','foreach','last','next','redo','package','use','require','eval','die','warn','undef','next','given','when'],
+      ['scalar','array','hash','integer','string'],
+      ['print','say','chomp','split','join','push','pop','shift','sort','map','grep','open','close']),
+    aiLanguage('bash', 'Bash', 'sh', 'text/x-sh', '#',
+      ['if','then','elif','else','fi','for','while','until','do','done','case','esac','function','in','select','time','coproc','return','exit','local','readonly','declare','export'],
+      ['array','string','integer'],
+      ['echo','printf','read','test','grep','sed','awk','cut','sort','find','mkdir','chmod']),
+    aiLanguage('powershell', 'PowerShell', 'ps1', 'text/x-powershell', '#',
+      ['begin','break','catch','class','continue','data','do','dynamicparam','else','elseif','end','enum','exit','filter','finally','for','foreach','from','function','if','in','param','process','return','switch','throw','trap','try','until','using','var','while'],
+      ['String','Int32','Int64','Boolean','Array','Hashtable','PSCustomObject'],
+      ['Write-Output','Write-Host','Read-Host','Get-Content','Set-Content','Where-Object','ForEach-Object']),
+    aiLanguage('elixir', 'Elixir', 'ex', 'text/x-elixir', '#',
+      ['after','alias','and','case','catch','cond','def','defmodule','defp','do','else','end','fn','for','if','import','in','not','or','raise','receive','require','rescue','try','unless','use','when','with','true','false','nil'],
+      ['integer','float','boolean','atom','binary','list','map','tuple'],
+      ['IO.puts','Enum.map','Enum.filter','Enum.reduce','String.length','Map.get']),
+    aiLanguage('haskell', 'Haskell', 'hs', 'text/x-haskell', '--',
+      ['case','class','data','default','deriving','do','else','foreign','if','import','in','infix','instance','let','module','newtype','of','then','type','where'],
+      ['Int','Integer','Float','Double','Bool','Char','String','Maybe','Either','IO'],
+      ['putStrLn','print','map','filter','foldl','foldr','length','sum','product']),
+    aiLanguage('julia', 'Julia', 'jl', 'text/x-julia', '#',
+      ['begin','break','catch','const','continue','do','else','elseif','end','export','false','finally','for','function','global','if','import','let','local','macro','module','mutable','primitive','quote','return','struct','true','try','using','while'],
+      ['Int','Int64','Float64','Bool','String','Vector','Dict','Tuple','Nothing'],
+      ['println','length','push!','sort!','sum','mean','maximum','minimum','parse']),
+    aiLanguage('matlab', 'MATLAB', 'm', 'text/x-matlab', '%',
+      ['arguments','break','case','catch','classdef','continue','else','elseif','end','for','function','global','if','otherwise','parfor','persistent','return','spmd','switch','try','while'],
+      ['double','single','logical','char','string','cell','struct','table','int32','int64'],
+      ['disp','fprintf','input','length','numel','mean','sum','sort','plot','readtable']),
+    aiLanguage('objectivec', 'Objective-C', 'm', 'text/x-objectivec', '//',
+      ['@interface','@implementation','@end','@property','@synthesize','@autoreleasepool','class','const','else','for','if','import','in','return','self','static','while'],
+      ['BOOL','NSInteger','NSUInteger','NSString','NSArray','NSDictionary','NSObject','id','void','int'],
+      ['NSLog','alloc','init','release','count','addObject','objectAtIndex']),
+    aiLanguage('fsharp', 'F#', 'fs', 'text/x-fsharp', '//',
+      ['abstract','and','as','assert','asr','async','begin','class','default','delegate','do','done','elif','else','end','exception','extern','false','finally','for','fun','function','if','in','inherit','inline','interface','let','match','member','module','mutable','namespace','new','not','null','of','open','override','rec','return','static','then','true','try','type','use','val','when','while','with','yield'],
+      ['int','int64','float','bool','string','unit','list','array','option','result'],
+      ['printfn','printf','List.map','List.filter','List.fold','Array.sort']),
+    aiLanguage('vbnet', 'VB.NET', 'vb', 'text/x-vb', "'",
+      ['AddHandler','AddressOf','And','As','Boolean','ByRef','ByVal','Call','Case','Catch','Class','Const','Continue','Dim','Do','Each','Else','ElseIf','End','Enum','Exit','False','Finally','For','Function','Get','If','Imports','In','Interface','Is','Loop','Module','Namespace','Next','New','Not','Nothing','Of','Or','Private','Property','Public','ReadOnly','Return','Select','Shared','Static','Structure','Sub','Then','Throw','Try','True','Using','While'],
+      ['Integer','Long','Double','Single','Decimal','Boolean','String','Object','List','Dictionary'],
+      ['Console.WriteLine','Console.ReadLine','Math.Abs','Integer.TryParse','String.Join']),
+    aiLanguage('groovy', 'Groovy', 'groovy', 'text/x-groovy', '//',
+      ['as','assert','break','case','catch','class','const','continue','def','default','do','else','enum','extends','false','finally','for','if','implements','import','in','instanceof','interface','new','null','package','private','protected','public','return','static','super','switch','this','throw','throws','trait','true','try','while'],
+      ['int','long','double','float','boolean','String','List','Map','Set','Closure'],
+      ['println','print','each','collect','findAll','inject','size','toInteger']),
+    aiLanguage('objectivec', 'Objective-C', 'm', 'text/x-objectivec', '//',
+      ['@interface','@implementation','@end','@property','@synthesize','@autoreleasepool','class','const','else','for','if','import','in','return','self','static','while'],
+      ['BOOL','NSInteger','NSUInteger','NSString','NSArray','NSDictionary','NSObject','id','void','int'],
+      ['NSLog','alloc','init','release','count','addObject','objectAtIndex'])
+  );
   const byId = {};
   LANGS.forEach((l) => { byId[l.id] = l; });
+  // Avoid duplicate IDs if optional language metadata is extended in the future.
+  for (let i = LANGS.length - 1; i >= 0; i--) {
+    if (LANGS.findIndex((entry) => entry.id === LANGS[i].id) !== i) LANGS.splice(i, 1);
+  }
   const get = (id) => byId[id] || byId.python;
   const capLabel = (v) => v === 'full' ? 'Supported' : v === 'partial' ? 'Limited' : 'Not available';
   K.languages = { LANGS, get, byId, capLabel, ids: LANGS.map((l) => l.id) };
