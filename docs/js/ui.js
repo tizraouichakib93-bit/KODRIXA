@@ -15,7 +15,7 @@ window.KX = window.KX || {};
     ['account', 'account.html', 'Account']
   ];
   const ICON = {
-    logo: '<svg viewBox="0 0 32 32" fill="currentColor"><path d="M6 5h6v10L23 5h8L19 17l12 10h-9L12 18v9H6z"/></svg>',
+    logo: '<img src="assets/kodrixa-emblem.svg" alt="KODRIXA emblem" width="40" height="40">',
     arrow: '<svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
     menu: '<svg class="icon" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
     copy: '<svg class="icon" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>',
