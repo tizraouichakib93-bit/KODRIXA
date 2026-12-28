@@ -24,7 +24,7 @@ SQL is a query language and HTML/CSS is a markup/style technology; they are incl
 
 ## Two honest modes
 
-- **Demo mode (default):** a bundled engine runs entirely in your browser — no network, no keys, no pretending. Local generation supports a limited set of recognized patterns across the 15 supported languages; it is not a general-purpose compiler. Requests outside that subset are rejected clearly rather than returning a misleading starter. Requests outside the supported subset are rejected clearly rather than returning a misleading starter.
+- **Demo mode (default):** a bundled engine runs entirely in your browser — no network, no keys, no pretending. Local generation supports a limited set of recognized patterns across the 15 supported languages; it is not a general-purpose compiler. Requests outside the supported subset are rejected clearly rather than returning a misleading starter.
 - **Live AI mode:** run the Python backend with a provider key and the same interface switches to real AI generation, translation, debugging and explanation. The key stays server-side and never reaches frontend JavaScript. The header pill always tells you which engine answered.
 
 ## Repository structure
