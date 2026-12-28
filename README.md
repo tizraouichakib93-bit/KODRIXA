@@ -18,7 +18,7 @@ Every result lands in a syntax-highlighted, fully editable editor with copy and 
 
 ## Two honest modes
 
-- **Demo mode (default):** a bundled engine runs entirely in your browser — no network, no keys, no pretending. Generation composes programs from an intermediate representation (task detection + your actual numbers/names + modifiers), never a fixed canned example. Free-form requests in English **and French** are understood; anything outside the known patterns still yields a clearly-labelled starter program.
+- **Demo mode (default):** a bundled engine runs entirely in your browser — no network, no keys, no pretending. Generation composes programs from an intermediate representation for a limited set of recognized patterns. Requests outside that subset are now rejected clearly in demo mode instead of returning a misleading generic starter. Full natural-language generation requires the live AI backend.
 - **Live AI mode:** run the Python backend with a provider key and the same interface switches to real AI generation, translation, debugging and explanation. The key stays server-side and never reaches frontend JavaScript. The header pill always tells you which engine answered.
 
 ## Repository structure
@@ -116,7 +116,7 @@ The header switches to **AI connected** automatically.
 
 - The provider key lives exclusively in server environment variables and is never returned to the browser.
 - The browser talks only to the same-origin `/api/*` proxy. Browser requests with a mismatched Origin are rejected.
-- The proxy accepts JSON requests only, caps request bodies at 1 MB, and applies a per-IP in-memory rate limit (12 requests per 60 seconds).
+- The proxy accepts JSON requests only, validates required fields and supported language IDs, caps operation inputs, caps request bodies at 1 MB, and applies a per-IP in-memory rate limit (12 requests per 60 seconds; bounded bucket storage).
 - Provider endpoints must use HTTPS; plain HTTP is accepted only for localhost development.
 - Responses include baseline browser security headers (nosniff, frame denial, referrer policy and restricted permissions).
 - The static server refuses to serve `.py`, `.env`, `.key`, `.pem` and dotfiles; directory listing is disabled.
@@ -125,4 +125,4 @@ The header switches to **AI connected** automatically.
 
 ## Code generation quality
 
-The live generation prompt now explicitly prefers mutable variables for values that change or come from user input, with constants reserved for genuinely fixed configuration. Language-specific emitters also use mutable declarations for interactive input where appropriate. The model can still make mistakes, so generated code should be reviewed and compiled/tested before use.
+The live generation prompt now includes explicit quality requirements: implement the requested behavior rather than a generic demo, use meaningful names, prefer mutable variables for changing/input values, reserve constants for genuinely immutable configuration, validate input, handle edge cases, include imports and entry points, and avoid placeholders. Translation prompts preserve mutability semantics. In demo mode, unrecognized free-form requests are rejected honestly instead of being presented as complete programs. The model can still make mistakes; generated code must be reviewed and compiled/tested before use.
