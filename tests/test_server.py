@@ -42,6 +42,51 @@ class PayloadValidationTests(unittest.TestCase):
                 "source": "print(1)", "from": "python", "to": "python"
             })
 
+    def test_operation_payload_rejects_unrecognised_fields(self):
+        with self.assertRaisesRegex(ValueError, "Unexpected field"):
+            server.validate_payload("generate", {
+                "description": "Print hello", "language": "python", "admin": True
+            })
+
+    def test_auth_database_cannot_be_placed_under_public_docs_root(self):
+        public_path = pathlib.Path(server.ROOT) / "exposed.sqlite3"
+        with self.assertRaisesRegex(RuntimeError, "outside the public docs"):
+            server.validate_auth_db_path(str(public_path))
+
+    def test_private_auth_database_path_is_allowed(self):
+        private_path = pathlib.Path(tempfile.gettempdir()) / "kodrixa-private.sqlite3"
+        self.assertEqual(server.validate_auth_db_path(str(private_path)), str(private_path))
+
+    def test_public_bind_requires_https_cookie_and_explicit_hosts(self):
+        previous_secure = os.environ.get("KODRIXA_COOKIE_SECURE")
+        previous_hosts = os.environ.get("KODRIXA_ALLOWED_HOSTS")
+        try:
+            os.environ.pop("KODRIXA_COOKIE_SECURE", None)
+            os.environ.pop("KODRIXA_ALLOWED_HOSTS", None)
+            with self.assertRaisesRegex(RuntimeError, "COOKIE_SECURE"):
+                server.validate_runtime_config("0.0.0.0")
+            os.environ["KODRIXA_COOKIE_SECURE"] = "1"
+            with self.assertRaisesRegex(RuntimeError, "ALLOWED_HOSTS"):
+                server.validate_runtime_config("0.0.0.0")
+            os.environ["KODRIXA_ALLOWED_HOSTS"] = "app.example.com"
+            self.assertTrue(server.validate_runtime_config("0.0.0.0"))
+        finally:
+            if previous_secure is None:
+                os.environ.pop("KODRIXA_COOKIE_SECURE", None)
+            else:
+                os.environ["KODRIXA_COOKIE_SECURE"] = previous_secure
+            if previous_hosts is None:
+                os.environ.pop("KODRIXA_ALLOWED_HOSTS", None)
+            else:
+                os.environ["KODRIXA_ALLOWED_HOSTS"] = previous_hosts
+
+    def test_static_blocklist_covers_encoded_dotfiles_and_database_files(self):
+        handler = object.__new__(server.Handler)
+        for path in ("/%2eenv", "/users.sqlite3", "/users.sqlite3-wal", "/backend/auth.py"):
+            with self.subTest(path=path):
+                handler.path = path
+                self.assertTrue(handler._blocked_static())
+
 
 
 
@@ -199,8 +244,12 @@ class AuthenticationRouteIntegrationTests(unittest.TestCase):
         self.previous_auth = server.AUTH
         self.previous_hosts = os.environ.get("KODRIXA_ALLOWED_HOSTS")
         self.previous_key = os.environ.get("KODRIXA_API_KEY")
+        self.previous_cookie_secure = os.environ.get("KODRIXA_COOKIE_SECURE")
         os.environ["KODRIXA_ALLOWED_HOSTS"] = "127.0.0.1,localhost"
         os.environ["KODRIXA_API_KEY"] = ""
+        os.environ.pop("KODRIXA_COOKIE_SECURE", None)
+        with server.RATE_LOCK:
+            server.RATE_BUCKETS.clear()
         server.AUTH = AuthStore(str(pathlib.Path(self.temp.name) / "routes.sqlite3"))
         self.httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
         self.port = self.httpd.server_address[1]
@@ -221,6 +270,10 @@ class AuthenticationRouteIntegrationTests(unittest.TestCase):
             os.environ.pop("KODRIXA_API_KEY", None)
         else:
             os.environ["KODRIXA_API_KEY"] = self.previous_key
+        if self.previous_cookie_secure is None:
+            os.environ.pop("KODRIXA_COOKIE_SECURE", None)
+        else:
+            os.environ["KODRIXA_COOKIE_SECURE"] = self.previous_cookie_secure
         self.temp.cleanup()
 
     def request(self, method, path, payload=None, headers=None):
@@ -301,6 +354,88 @@ class AuthenticationRouteIntegrationTests(unittest.TestCase):
             {"Cookie": "kx_csrf=" + cookie, "X-CSRF-Token": csrf},
         )
         self.assertEqual(status, 403)
+
+
+    def test_security_headers_and_https_only_hsts(self):
+        status, _, headers = self.request("GET", "/api/health")
+        self.assertEqual(status, 200)
+        values = {name.lower(): value for name, value in headers}
+        self.assertIn("default-src 'self'", values["content-security-policy"])
+        self.assertIn("frame-ancestors 'none'", values["content-security-policy"])
+        self.assertEqual(values["cross-origin-opener-policy"], "same-origin")
+        self.assertEqual(values["cross-origin-resource-policy"], "same-origin")
+        self.assertNotIn("strict-transport-security", values)
+
+        os.environ["KODRIXA_COOKIE_SECURE"] = "1"
+        status, _, headers = self.request("GET", "/api/health")
+        values = {name.lower(): value for name, value in headers}
+        self.assertEqual(status, 200)
+        self.assertEqual(values["strict-transport-security"], "max-age=31536000")
+
+    def test_secure_cookie_mode_rejects_http_origin(self):
+        os.environ["KODRIXA_COOKIE_SECURE"] = "1"
+        status, data, headers = self.request("GET", "/api/auth/csrf")
+        self.assertEqual(status, 200)
+        token = data["csrf"]
+        cookie = self.cookie_map(headers)["kx_csrf"]
+        status, _, _ = self.request(
+            "POST", "/api/auth/login",
+            {"email": "missing@example.com", "password": "WrongPassword123"},
+            {"Origin": self.origin, "Cookie": "kx_csrf=" + cookie, "X-CSRF-Token": token},
+        )
+        self.assertEqual(status, 403)
+
+    def test_chunked_transfer_encoding_is_rejected(self):
+        status, data, _ = self.request(
+            "POST", "/api/auth/login",
+            {"email": "missing@example.com", "password": "WrongPassword123"},
+            {"Origin": self.origin, "Transfer-Encoding": "chunked"},
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("Transfer-Encoding", data["error"])
+
+    def test_malformed_content_length_is_rejected(self):
+        body = json.dumps({"email": "missing@example.com", "password": "WrongPassword123"})
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        connection.putrequest("POST", "/api/auth/login")
+        connection.putheader("Origin", self.origin)
+        connection.putheader("Content-Type", "application/json")
+        connection.putheader("Content-Length", "+" + str(len(body)))
+        connection.endheaders(body.encode("utf-8"))
+        response = connection.getresponse()
+        data = json.loads(response.read().decode("utf-8"))
+        connection.close()
+        self.assertEqual(response.status, 400)
+        self.assertIn("Content-Length", data["error"])
+
+    def test_login_attempts_are_rate_limited_separately(self):
+        status, csrf_data, headers = self.request("GET", "/api/auth/csrf")
+        self.assertEqual(status, 200)
+        cookie = self.cookie_map(headers)["kx_csrf"]
+        request_headers = {
+            "Origin": self.origin,
+            "Cookie": "kx_csrf=" + cookie,
+            "X-CSRF-Token": csrf_data["csrf"],
+        }
+        statuses = []
+        for _ in range(server.AUTH_LOGIN_RATE_LIMIT + 1):
+            status, _, _ = self.request(
+                "POST", "/api/auth/login",
+                {"email": "missing-" + uuid.uuid4().hex + "@example.com", "password": "WrongPassword123"},
+                request_headers,
+            )
+            statuses.append(status)
+        self.assertEqual(statuses[:-1], [401] * server.AUTH_LOGIN_RATE_LIMIT)
+        self.assertEqual(statuses[-1], 429)
+
+    def test_static_html_pages_ship_a_restrictive_csp_meta_policy(self):
+        pages = list(pathlib.Path(server.ROOT).glob("*.html"))
+        self.assertGreaterEqual(len(pages), 8)
+        for page in pages:
+            with self.subTest(page=page.name):
+                content = page.read_text(encoding="utf-8")
+                self.assertIn('http-equiv="Content-Security-Policy"', content)
+                self.assertIn("script-src &#39;self&#39;", content)
 
 
 class AuthenticationStoreTests(unittest.TestCase):
