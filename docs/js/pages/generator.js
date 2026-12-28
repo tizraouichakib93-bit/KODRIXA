@@ -26,7 +26,7 @@
   function updateCount() { $('#genCount').textContent = desc.value.length + ' chars'; }
   desc.addEventListener('input', updateCount); updateCount();
 
-  K.ui.showEmpty(stateEl, 'Your code appears here', 'Choose from 30 languages and describe what you want to build. Fifteen languages have limited local demo patterns; all 30 can use the configured live AI backend.');
+  K.ui.showEmpty(stateEl, 'Your code appears here', 'Choose from the 15 supported languages and describe what you want to build. Local demo patterns cover common requests; Live AI can provide more complete code.');
   K.ui.bindCopy($('#genCopy'), () => editor ? editor.getValue() : '');
   K.ui.bindDownload($('#genDownload'), () => editor ? editor.getValue() : '', () => editor ? editor.getFilename() : 'code.txt');
 
