@@ -132,3 +132,22 @@ test("provider-supplied output tab IDs are restricted before DOM attribute inser
   const app = fs.readFileSync(path.join(root, "docs", "app.js"), "utf8");
   assert.ok(app.includes("return /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(token)"));
 });
+
+test("shared UI status renderers use text-safe DOM construction", () => {
+  const ui = fs.readFileSync(path.join(root, "docs", "js", "ui.js"), "utf8");
+  for (const name of ["mountModeNote", "showLoading", "showError", "showEmpty"]) {
+    const start = ui.indexOf("function " + name + "(");
+    assert.notEqual(start, -1, name + " exists");
+    const next = ui.indexOf("\n  function ", start + 10);
+    const body = ui.slice(start, next === -1 ? ui.length : next);
+    assert.doesNotMatch(body, /innerHTML|outerHTML/, name + " must not parse dynamic HTML");
+    assert.match(body, /replaceChildren/, name + " should construct nodes safely");
+  }
+});
+
+test("SVG icon tokens are validated before being inserted into markup", () => {
+  const app = fs.readFileSync(path.join(root, "docs", "app.js"), "utf8");
+  assert.match(app, /function icon\(name, className = 'icon'\)/);
+  assert.ok(app.includes("const safeName = /^[a-z][a-z0-9-]{0,39}$/i.test(String(name || ''))"));
+  assert.ok(app.includes("const safeClass = /^[a-z][a-z0-9 _-]{0,39}$/i.test(String(className || ''))"));
+});
