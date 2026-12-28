@@ -265,6 +265,11 @@
     return '<div class="output-notice ' + kind + '">' + icon(kind === 'warning' ? 'i-info' : kind === 'success' ? 'i-check' : 'i-info') + '<span>' + ENGINE.escapeHtml(text) + '</span></div>';
   }
 
+  function safeDomToken(value) {
+    const token = String(value == null ? '' : value);
+    return /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(token) ? token : '';
+  }
+
   function renderResult(result) {
     if (!result) {
       renderEmpty();
@@ -281,8 +286,11 @@
       return;
     }
 
-    const tabs = result.tabs || [];
-    const activeId = state.activeTab[state.tool] && tabs.some((tab) => tab.id === state.activeTab[state.tool]) ? state.activeTab[state.tool] : (tabs[0] && tabs[0].id);
+    const tabs = (Array.isArray(result.tabs) ? result.tabs : [])
+      .map((tab) => ({ ...tab, id: safeDomToken(tab && tab.id) }))
+      .filter((tab) => tab.id);
+    const requestedTab = safeDomToken(state.activeTab[state.tool]);
+    const activeId = requestedTab && tabs.some((tab) => tab.id === requestedTab) ? requestedTab : (tabs[0] && tabs[0].id);
     state.activeTab[state.tool] = activeId;
     els.outputFilename.textContent = result.filename;
     els.outputTabs.hidden = tabs.length <= 1;
