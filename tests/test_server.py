@@ -98,6 +98,29 @@ class PayloadValidationTests(unittest.TestCase):
         self.assertFalse(first._rate_limited("account-ai", limit=1, identity="user:42"))
         self.assertTrue(second._rate_limited("account-ai", limit=1, identity="user:42"))
 
+    def test_repository_ignores_private_runtime_files(self):
+        import subprocess
+
+        protected_paths = (
+            "backend/kodrixa.sqlite3",
+            "backend/kodrixa.sqlite3-wal",
+            "backend/kodrixa.sqlite3-shm",
+            ".env",
+            "server.log",
+            "backup.db",
+            "private.p12",
+        )
+        for path in protected_paths:
+            with self.subTest(path=path):
+                result = subprocess.run(
+                    ["git", "check-ignore", "--no-index", path],
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, path + " is not ignored")
+
     def test_auth_database_cannot_be_placed_under_public_docs_root(self):
         public_path = pathlib.Path(server.ROOT) / "exposed.sqlite3"
         with self.assertRaisesRegex(RuntimeError, "outside the public docs"):
