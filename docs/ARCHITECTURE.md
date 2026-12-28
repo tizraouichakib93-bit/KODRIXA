@@ -38,6 +38,7 @@ For registration and sign-in, the browser first obtains a CSRF token, then submi
 ## 3. Security controls in this branch
 
 - Passwords are stored as per-user salted scrypt hashes; plaintext passwords are never stored.
+- The SQLite account database is forced to owner-only mode (`0600`) on POSIX systems; startup fails closed if that private mode cannot be enforced.
 - Session tokens are random, are sent in an HttpOnly cookie, and are stored in SQLite only as SHA-256 hashes.
 - Session cookies use `SameSite=Strict`; enable `KODRIXA_COOKIE_SECURE=1` when served over HTTPS.
 - Sessions expire after seven days. The store retains at most ten active sessions per user.
@@ -51,6 +52,8 @@ For registration and sign-in, the browser first obtains a CSRF token, then submi
 - JSON API requests require a single valid `Content-Length`, reject chunked or compressed bodies, and reject unknown operation fields before provider calls.
 - Request JSON rejects duplicate object keys and non-standard numeric constants such as `NaN` and `Infinity`; excessive nesting and incomplete bodies are returned as controlled client errors.
 - State-changing requests require exactly one `Origin` and one `Host` header. User-info and malformed ports are rejected before the origin/host allowlist is checked.
+- Static file resolution follows filesystem symlinks before serving and rejects any resolved target outside the public `docs/` root or resolving to a private/blocked path.
+- Session and CSRF cookies are rejected when duplicate cookie names or duplicate `Cookie` headers are present; duplicate `X-CSRF-Token` headers are also rejected to prevent parser disagreement.
 - Both the session and CSRF cookies are `HttpOnly` and `SameSite=Strict`; the browser receives the CSRF value in the same-origin JSON response and does not read cookies through JavaScript.
 - Curated hardware HTML permits only explicitly escaped text plus exact `<strong>` tags. Wiring colors must be six-digit hexadecimal values, and displayed quantities must be bounded non-negative integers.
 - Git ignores local SQLite databases and sidecars, database backups, logs and private certificate containers to reduce accidental publication of runtime data.

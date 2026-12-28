@@ -52,8 +52,11 @@ class AuthStore:
             """)
         try:
             os.chmod(self.path, 0o600)
-        except OSError:
-            pass
+            if os.name == "posix" and (os.stat(self.path).st_mode & 0o077):
+                raise RuntimeError("KODRIXA database permissions are not private (expected mode 0600).")
+        except OSError as exc:
+            if os.name == "posix":
+                raise RuntimeError("Cannot enforce private permissions on the KODRIXA database.") from exc
 
     def _connect(self):
         db = sqlite3.connect(self.path, timeout=10)
