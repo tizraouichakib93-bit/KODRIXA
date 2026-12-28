@@ -8,7 +8,7 @@
 
   const urlParams = new URLSearchParams(location.search);
   const initialLang = K.languages.byId[urlParams.get('lang')] ? urlParams.get('lang') : 'python';
-  const langDd = K.dropdown.create($('#genLang'), { value: initialLang, onChange: (id) => { if (editor) editor.setLanguage(id); } });
+  const langDd = K.dropdown.create($('#genLang'), { value: initialLang, onChange: (id) => { if (editor) editor.setLanguage(id); scheduleSave(); } });
   let editor = null;
   const stateEl = $('#genState'), wrapEl = $('#genEditorWrap'), notesEl = $('#genNotes');
   const desc = $('#genDesc');
@@ -20,6 +20,7 @@
   let pendingSave = false;
   let loadingProject = false;
   if (urlParams.get('prompt')) desc.value = urlParams.get('prompt');
+  desc.addEventListener('input', scheduleSave);
 
   function setSaveStatus(message) { if (saveStatus) saveStatus.textContent = message; }
   function projectTitle() {
@@ -95,7 +96,7 @@
       desc.value = project.description || '';
       langDd.setValue(project.language);
       if (!editor) {
-        editor = K.editor.create(wrapEl, { language: project.language, value: project.code, filename: project.title + '.' + K.languages.get(project.language).ext });
+        editor = K.editor.create(wrapEl, { language: project.language, value: project.code, filename: project.title + '.' + K.languages.get(project.language).ext, onChange: scheduleSave });
       } else {
         editor.setLanguage(project.language);
         editor.setFilename(project.title + '.' + K.languages.get(project.language).ext);
