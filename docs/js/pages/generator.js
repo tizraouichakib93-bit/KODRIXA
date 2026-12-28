@@ -26,7 +26,7 @@
   function updateCount() { $('#genCount').textContent = desc.value.length + ' chars'; }
   desc.addEventListener('input', updateCount); updateCount();
 
-  K.ui.showEmpty(stateEl, 'Your code appears here', 'Write any request in your own words, pick a language, then press Generate. KODRIXA composes real code from your description — no predefined examples.');
+  K.ui.showEmpty(stateEl, 'Your code appears here', 'Choose from 30 languages and describe what you want to build. Fifteen languages have limited local demo patterns; all 30 can use the configured live AI backend.');
   K.ui.bindCopy($('#genCopy'), () => editor ? editor.getValue() : '');
   K.ui.bindDownload($('#genDownload'), () => editor ? editor.getValue() : '', () => editor ? editor.getFilename() : 'code.txt');
 
@@ -53,6 +53,7 @@
         }
         code = r.code; notes = r.notes;
       }
+      notes.push('KODRIXA did not compile or execute this code. Verify it with the target language toolchain.');
       if (!editor) { editor = K.editor.create(wrapEl, { language: lang, value: code, filename: 'generated.' + K.languages.get(lang).ext }); }
       else { editor.setLanguage(lang); editor.setFilename('generated.' + K.languages.get(lang).ext); editor.setValue(code); }
       stateEl.innerHTML = ''; wrapEl.hidden = false;
