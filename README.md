@@ -12,7 +12,7 @@ KODRIXA is a bright, multi-page web platform of five focused code tools covering
 | **Code Explainer** | Turn any snippet into a beginner-friendly, line-by-line walkthrough. |
 | **Hardware Projects** | Curated Arduino builds with components, wiring maps, safety notes and ready-to-upload sketches. |
 
-Every result lands in a syntax-highlighted, fully editable editor with copy and download.
+Every result lands in a syntax-highlighted, fully editable editor with copy and download. Live AI tools require a KODRIXA account.
 
 **Live demo:** https://tizraouichakib93-bit.github.io/KODRIXA/
 
@@ -90,7 +90,7 @@ python backend/server.py
 KODRIXA_API_KEY="sk-..." python backend/server.py
 ```
 
-The header switches to **AI connected** automatically.
+The header switches to **AI connected** automatically. Live AI requests require a signed-in account.
 
 ### Environment variables
 
@@ -100,7 +100,7 @@ The header switches to **AI connected** automatically.
 | `KODRIXA_API_BASE` | no | `https://api.openai.com/v1` | Any OpenAI-compatible API base URL. |
 | `KODRIXA_MODEL` | no | `gpt-4o-mini` | Model name. |
 | `KODRIXA_HOST` | no | `127.0.0.1` | Bind address. |
-| `KODRIXA_PORT` | no | `8000` | Port. |
+| `KODRIXA_PORT` | no | `8000` | Port. |\n| `KODRIXA_DB_PATH` | no | `backend/kodrixa.sqlite3` | Private persistent SQLite database path. Keep it outside the public web root and back it up securely. |\n| `KODRIXA_COOKIE_SECURE` | production | unset for local HTTP | Set to `1` behind HTTPS so session and CSRF cookies include the `Secure` attribute. |
 
 ## Requirements
 
@@ -118,11 +118,11 @@ The header switches to **AI connected** automatically.
 - The browser talks only to the same-origin `/api/*` proxy. Browser requests with a mismatched Origin are rejected.
 - The proxy accepts JSON requests only, validates required fields and supported language IDs, caps operation inputs, caps request bodies at 1 MB, and applies a per-IP in-memory rate limit (12 requests per 60 seconds; bounded bucket storage).
 - Provider endpoints must use HTTPS; plain HTTP is accepted only for localhost development.
-- Responses include baseline browser security headers (nosniff, frame denial, referrer policy and restricted permissions).
+- Responses include baseline browser security headers (nosniff, frame denial, referrer policy and restricted permissions).\n- Accounts use scrypt password hashing with per-user random salts, generic login errors, server-side SQLite sessions, hashed session tokens, seven-day expiry, HttpOnly/SameSite cookies, and CSRF tokens on state-changing requests.\n- AI API operations require a valid session and session-bound CSRF token. Sign-up and login are also protected by a double-submit CSRF token. The database is stored outside the served `docs/` directory.
 - The static server refuses to serve `.py`, `.env`, `.key`, `.pem` and dotfiles; directory listing is disabled.
 
-**Production note:** the built-in Python server is a learning/development server, not a complete production deployment. Put it behind a maintained HTTPS reverse proxy, add a shared/distributed rate limiter and monitoring, configure strict trusted-host/provider allowlists, and add authentication plus per-account quotas before offering public accounts or paid plans. Origin checks and IP rate limits are defense-in-depth, not user authentication.
+**Production note:** the built-in Python server is a learning/development server, not a complete production deployment. Put it behind a maintained HTTPS reverse proxy, add a shared/distributed rate limiter and monitoring, configure strict trusted-host/provider allowlists, and add distributed/per-account rate limits, email verification, password reset, account recovery, monitoring and per-account quotas before offering public accounts or paid plans. Origin checks and IP rate limits are defense-in-depth, not user authentication.
 
-## Code generation quality
+## Accounts and sessions\n\nOpen `account.html` to create an account or sign in. Passwords must be 12–128 characters and contain a letter and a number. Sessions expire after seven days and can be revoked by signing out. For public deployment, use HTTPS, set `KODRIXA_COOKIE_SECURE=1`, store the SQLite database on private persistent storage, and configure backups. This initial account release does not yet include email verification, password reset, multi-factor authentication, project persistence or billing.\n\n## Code generation quality
 
 The live generation prompt now includes explicit quality requirements: implement the requested behavior rather than a generic demo, use meaningful names, prefer mutable variables for changing/input values, reserve constants for genuinely immutable configuration, validate input, handle edge cases, include imports and entry points, and avoid placeholders. Translation prompts preserve mutability semantics. In demo mode, unrecognized free-form requests are rejected honestly instead of being presented as complete programs. The model can still make mistakes; generated code must be reviewed and compiled/tested before use.
