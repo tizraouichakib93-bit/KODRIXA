@@ -11,3 +11,20 @@ __pycache__/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Local account databases, SQLite sidecars, logs and backups
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sqlite3-*
+*.db
+*.db-*
+*.log
+*.bak
+*.backup
+*.orig
+*.swp
+
+# Additional private key / certificate formats
+*.p12
+*.pfx

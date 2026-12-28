@@ -359,6 +359,33 @@ SUPPORTED_LANGUAGES = {
 }
 
 
+def _reject_duplicate_json_keys(pairs):
+    """Reject ambiguous JSON objects containing the same key more than once."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JSON object field: " + key)
+        result[key] = value
+    return result
+
+
+def _reject_json_constant(value):
+    """Reject NaN and Infinity, which are not valid JSON values."""
+    raise ValueError("Non-standard JSON constant: " + value)
+
+
+def parse_request_json(raw_body):
+    """Parse strict UTF-8 JSON and bound pathological nesting failures."""
+    try:
+        return json.loads(
+            raw_body.decode("utf-8"),
+            object_pairs_hook=_reject_duplicate_json_keys,
+            parse_constant=_reject_json_constant,
+        )
+    except RecursionError as exc:
+        raise ValueError("JSON body is nested too deeply.") from exc
+
+
 def validate_auth_payload(path, payload):
     """Reject unknown auth fields so endpoints have a deliberately small contract."""
     expected = {
@@ -475,9 +502,23 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Strict-Transport-Security", "max-age=31536000")
         super().end_headers()
 
+    def _header_values(self, name):
+        """Return every occurrence of a request header, including duplicates."""
+        get_all = getattr(self.headers, "get_all", None)
+        if callable(get_all):
+            return get_all(name, [])
+        value = self.headers.get(name)
+        return [] if value is None else [value]
+
     def _same_origin(self):
-        origin = self.headers.get("Origin")
-        host_header = self.headers.get("Host", "")
+        origins = self._header_values("Origin")
+        hosts = self._header_values("Host")
+        # Ambiguous duplicate security headers are rejected, not silently
+        # interpreted differently by this server and an upstream proxy.
+        if len(origins) != 1 or len(hosts) != 1:
+            return False
+        origin = origins[0]
+        host_header = hosts[0]
         # Browser state-changing requests must carry an explicit Origin. CLI clients
         # can still call the API by sending the expected Origin header themselves.
         if not origin or not host_header:
@@ -487,7 +528,11 @@ class Handler(SimpleHTTPRequestHandler):
             host_parts = urlsplit("//" + host_header)
             if (parsed.scheme not in ("http", "https") or not parsed.hostname or
                     parsed.username or parsed.password or parsed.path not in ("", "/") or
-                    parsed.query or parsed.fragment or not host_parts.hostname):
+                    parsed.query or parsed.fragment or not host_parts.hostname or
+                    host_parts.username or host_parts.password):
+                return False
+            # Accessing .port also rejects malformed port numbers.
+            if parsed.port != host_parts.port:
                 return False
             if parsed.netloc.lower() != host_header.lower():
                 return False
@@ -548,13 +593,13 @@ class Handler(SimpleHTTPRequestHandler):
         if clear:
             return [
                 ("Set-Cookie", "kx_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" + secure),
-                ("Set-Cookie", "kx_csrf=; Path=/; SameSite=Strict; Max-Age=0" + secure),
+                ("Set-Cookie", "kx_csrf=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" + secure),
             ]
         headers = []
         if session is not None:
             headers.append(("Set-Cookie", "kx_session=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=604800%s" % (session, secure)))
         if csrf is not None:
-            headers.append(("Set-Cookie", "kx_csrf=%s; Path=/; SameSite=Strict; Max-Age=604800%s" % (csrf, secure)))
+            headers.append(("Set-Cookie", "kx_csrf=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=604800%s" % (csrf, secure)))
         return headers
 
     def _current_session(self):
@@ -662,10 +707,14 @@ class Handler(SimpleHTTPRequestHandler):
             self._send_json({"error": "Content-Type must be application/json."}, 415)
             return
         try:
-            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            raw_body = self.rfile.read(length)
+            if len(raw_body) != length:
+                raise ValueError("Incomplete request body.")
+            payload = parse_request_json(raw_body)
             if not isinstance(payload, dict):
-                raise ValueError
+                raise ValueError("The JSON body must be an object.")
         except (ValueError, UnicodeDecodeError):
+            self.close_connection = True
             self._send_json({"error": "Invalid JSON body."}, 400)
             return
 
