@@ -19,6 +19,9 @@ import json
 import os
 import re
 import sys
+import time
+from collections import defaultdict, deque
+from urllib.parse import urlsplit
 import urllib.error
 import urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -27,7 +30,10 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 # directory the server is launched from.
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docs"))
 MAX_BODY = 1024 * 1024  # 1 MB request cap
-PROVIDER_TIMEOUT = 60
+PROVIDER_TIMEOUT = 45
+RATE_WINDOW = 60
+RATE_LIMIT = 12
+RATE_BUCKETS = defaultdict(deque)
 OPS = ("generate", "translate", "debug", "explain")
 
 SYSTEM_PROMPTS = {
@@ -89,6 +95,10 @@ def call_provider(op, payload):
     key = os.environ.get("KODRIXA_API_KEY", "").strip()
     base = os.environ.get("KODRIXA_API_BASE", "https://api.openai.com/v1").rstrip("/")
     model = os.environ.get("KODRIXA_MODEL", "gpt-4o-mini")
+    parsed_base = urlsplit(base)
+    local_http = parsed_base.scheme == "http" and parsed_base.hostname in ("localhost", "127.0.0.1", "::1")
+    if not parsed_base.hostname or (parsed_base.scheme != "https" and not local_http) or parsed_base.username or parsed_base.password or parsed_base.query or parsed_base.fragment:
+        raise ValueError("KODRIXA_API_BASE must be an HTTPS URL (HTTP is allowed only for localhost).")
     user_content = json.dumps(payload, ensure_ascii=False)
     body = json.dumps({
         "model": model,
@@ -157,6 +167,33 @@ class Handler(SimpleHTTPRequestHandler):
     def log_message(self, fmt, *args):
         sys.stderr.write("[kodrixa] %s - %s\n" % (self.address_string(), fmt % args))
 
+    def end_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        super().end_headers()
+
+    def _same_origin(self):
+        origin = self.headers.get("Origin")
+        if not origin:
+            return True  # Non-browser clients may omit Origin; rate limiting still applies.
+        try:
+            parsed = urlsplit(origin)
+            return parsed.scheme in ("http", "https") and parsed.netloc.lower() == self.headers.get("Host", "").lower()
+        except ValueError:
+            return False
+
+    def _rate_limited(self):
+        now = time.monotonic()
+        bucket = RATE_BUCKETS[self.client_address[0]]
+        while bucket and now - bucket[0] > RATE_WINDOW:
+            bucket.popleft()
+        if len(bucket) >= RATE_LIMIT:
+            return True
+        bucket.append(now)
+        return False
+
     def _send_json(self, obj, status=200):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
@@ -208,6 +245,15 @@ class Handler(SimpleHTTPRequestHandler):
         op = path[len("/api/"):]
         if op not in OPS:
             self._send_json({"error": "Unknown API operation."}, 404)
+            return
+        if not self._same_origin():
+            self._send_json({"error": "Cross-origin API requests are not allowed."}, 403)
+            return
+        if self._rate_limited():
+            self._send_json({"error": "Too many requests. Please wait before trying again."}, 429)
+            return
+        if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
+            self._send_json({"error": "Content-Type must be application/json."}, 415)
             return
         if not configured():
             self._send_json({"error": "Live AI is not configured. Set KODRIXA_API_KEY on the server; the site is running in demo mode."}, 503)
