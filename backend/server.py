@@ -22,6 +22,7 @@ import sys
 import time
 import secrets
 import hmac
+import threading
 from http.cookies import SimpleCookie
 from collections import defaultdict, deque
 from urllib.parse import urlsplit
@@ -41,6 +42,9 @@ RATE_WINDOW = 60
 RATE_LIMIT = 12
 MAX_RATE_BUCKETS = 5000
 RATE_BUCKETS = defaultdict(deque)
+RATE_LOCK = threading.Lock()
+MAX_PROVIDER_RESPONSE_BYTES = 512 * 1024
+MAX_MODEL_OUTPUT_BYTES = 256 * 1024
 AUTH_DB = os.environ.get("KODRIXA_DB_PATH", os.path.join(os.path.dirname(__file__), "kodrixa.sqlite3"))
 AUTH = AuthStore(AUTH_DB)
 OPS = ("generate", "translate", "debug", "explain")
@@ -134,47 +138,112 @@ def call_provider(op, payload):
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=PROVIDER_TIMEOUT) as res:
-        data = json.loads(res.read().decode("utf-8"))
-    content = data["choices"][0]["message"]["content"]
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, request, response, code, message, headers, new_url):
+            # Never forward a provider credential to a redirect destination.
+            return None
+
+    opener = urllib.request.build_opener(NoRedirect)
+    with opener.open(req, timeout=PROVIDER_TIMEOUT) as res:
+        raw = res.read(MAX_PROVIDER_RESPONSE_BYTES + 1)
+    if len(raw) > MAX_PROVIDER_RESPONSE_BYTES:
+        raise ValueError("The AI provider response is too large.")
+    data = json.loads(raw.decode("utf-8"))
+    choices = data.get("choices") if isinstance(data, dict) else None
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        raise ValueError("The AI provider response is missing a completion.")
+    message = choices[0].get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("The AI provider returned empty content.")
     parsed = parse_json_content(content)
     if parsed is None:
         # Generation/translation may legitimately return bare code.
         if op in ("generate", "translate"):
             return {"code": strip_fences(content)}
         raise ValueError("The model returned an unrecognised response format.")
+    if not isinstance(parsed, dict):
+        raise ValueError("The AI provider response must be a JSON object.")
     return parsed
 
 
+def _model_text(value, field, maximum, required=False, default=""):
+    if value is None:
+        value = default
+    if not isinstance(value, str):
+        raise ValueError("The AI provider returned an invalid " + field + ".")
+    if required and not value.strip():
+        raise ValueError("The AI provider returned empty " + field + ".")
+    if len(value) > maximum:
+        raise ValueError("The AI provider returned an oversized " + field + ".")
+    return value
+
+
+def _model_list(value, field, maximum):
+    if value is None:
+        return []
+    if not isinstance(value, list) or len(value) > maximum:
+        raise ValueError("The AI provider returned an invalid " + field + ".")
+    return value
+
+
+def _model_line(value):
+    try:
+        if isinstance(value, bool):
+            raise ValueError
+        line = int(value or 0)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("The AI provider returned an invalid line number.")
+    if line < 0:
+        raise ValueError("The AI provider returned an invalid line number.")
+    return line
+
+
 def normalize(op, result):
-    """Coerce provider output into the exact shapes the frontend expects."""
+    """Validate and bound model output before it reaches the browser."""
+    if not isinstance(result, dict):
+        raise ValueError("The AI provider response must be an object.")
     if op == "generate":
-        return {"code": str(result.get("code", "")), "notes": list(result.get("notes", []))}
+        code = _model_text(result.get("code"), "code", 100000, required=True)
+        notes = [_model_text(x, "note", 500) for x in _model_list(result.get("notes"), "notes", 20)]
+        return {"code": code, "notes": notes}
     if op == "translate":
-        return {
-            "code": str(result.get("code", "")),
-            "limitations": [str(x) for x in result.get("limitations", [])],
-            "note": str(result.get("note", "")),
-        }
+        code = _model_text(result.get("code"), "translated code", 100000, required=True)
+        limitations = [
+            _model_text(x, "limitation", 1000)
+            for x in _model_list(result.get("limitations"), "limitations", 40)
+        ]
+        note = _model_text(result.get("note"), "translation note", 1000)
+        return {"code": code, "limitations": limitations, "note": note}
     if op == "debug":
         issues = []
-        for it in result.get("issues", []):
+        for item in _model_list(result.get("issues"), "issues", 100):
+            if not isinstance(item, dict):
+                raise ValueError("The AI provider returned an invalid issue.")
+            severity = str(item.get("severity", "error")).lower()
             issues.append({
-                "line": int(it.get("line", 0) or 0),
-                "severity": "warning" if str(it.get("severity", "error")).lower() == "warning" else "error",
-                "title": str(it.get("title", "Issue")),
-                "detail": str(it.get("detail", "")),
+                "line": _model_line(item.get("line", 0)),
+                "severity": "warning" if severity == "warning" else "error",
+                "title": _model_text(item.get("title", "Issue"), "issue title", 200),
+                "detail": _model_text(item.get("detail"), "issue detail", 2000),
             })
-        return {"issues": issues, "fixedCode": str(result.get("fixedCode", ""))}
-    items = []
-    for it in result.get("items", []):
-        items.append({
-            "line": int(it.get("line", 0) or 0),
-            "code": str(it.get("code", "")),
-            "text": str(it.get("text", "")),
-            "tag": str(it.get("tag", "Step")),
-        })
-    return {"items": items, "summary": str(result.get("summary", ""))}
+        fixed = _model_text(result.get("fixedCode"), "fixed code", 100000, required=True)
+        return {"issues": issues, "fixedCode": fixed}
+    if op == "explain":
+        items = []
+        for item in _model_list(result.get("items"), "explanation items", 500):
+            if not isinstance(item, dict):
+                raise ValueError("The AI provider returned an invalid explanation item.")
+            items.append({
+                "line": _model_line(item.get("line", 0)),
+                "code": _model_text(item.get("code"), "explained code line", 2000),
+                "text": _model_text(item.get("text"), "explanation", 2000, required=True),
+                "tag": _model_text(item.get("tag", "Step"), "explanation tag", 60),
+            })
+        summary = _model_text(result.get("summary"), "explanation summary", 2000, required=True)
+        return {"items": items, "summary": summary}
+    raise ValueError("Unsupported operation.")
 
 
 SUPPORTED_LANGUAGES = {
@@ -221,28 +290,50 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _same_origin(self):
         origin = self.headers.get("Origin")
-        if not origin:
-            return True  # Non-browser clients may omit Origin; rate limiting still applies.
+        host_header = self.headers.get("Host", "")
+        # Browser state-changing requests must carry an explicit Origin. CLI clients
+        # can still call the API by sending the expected Origin header themselves.
+        if not origin or not host_header:
+            return False
         try:
             parsed = urlsplit(origin)
-            return parsed.scheme in ("http", "https") and parsed.netloc.lower() == self.headers.get("Host", "").lower()
+            host_parts = urlsplit("//" + host_header)
+            if (parsed.scheme not in ("http", "https") or not parsed.hostname or
+                    parsed.username or parsed.password or parsed.path not in ("", "/") or
+                    parsed.query or parsed.fragment or not host_parts.hostname):
+                return False
+            if parsed.netloc.lower() != host_header.lower():
+                return False
+            configured = os.environ.get("KODRIXA_ALLOWED_HOSTS")
+            if configured is not None:
+                allowed = {part.strip().strip("[]").lower()
+                           for part in configured.split(",") if part.strip()}
+            else:
+                allowed = {"localhost", "127.0.0.1", "::1"}
+                bind_host = os.environ.get("KODRIXA_HOST", "127.0.0.1").strip("[]").lower()
+                if bind_host not in ("0.0.0.0", "::", ""):
+                    allowed.add(bind_host)
+            return host_parts.hostname.lower() in allowed
         except ValueError:
             return False
 
     def _rate_limited(self):
         now = time.monotonic()
         ip = self.client_address[0]
-        if ip not in RATE_BUCKETS and len(RATE_BUCKETS) >= MAX_RATE_BUCKETS:
-            oldest = next(iter(RATE_BUCKETS), None)
-            if oldest is not None:
-                RATE_BUCKETS.pop(oldest, None)
-        bucket = RATE_BUCKETS[ip]
-        while bucket and now - bucket[0] > RATE_WINDOW:
-            bucket.popleft()
-        if len(bucket) >= RATE_LIMIT:
-            return True
-        bucket.append(now)
-        return False
+        # ThreadingHTTPServer can handle requests concurrently; protect the shared
+        # per-IP deques so simultaneous requests cannot race the limit check.
+        with RATE_LOCK:
+            if ip not in RATE_BUCKETS and len(RATE_BUCKETS) >= MAX_RATE_BUCKETS:
+                oldest = next(iter(RATE_BUCKETS), None)
+                if oldest is not None:
+                    RATE_BUCKETS.pop(oldest, None)
+            bucket = RATE_BUCKETS[ip]
+            while bucket and now - bucket[0] > RATE_WINDOW:
+                bucket.popleft()
+            if len(bucket) >= RATE_LIMIT:
+                return True
+            bucket.append(now)
+            return False
 
     def _send_json(self, obj, status=200, headers=None):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -410,8 +501,9 @@ class Handler(SimpleHTTPRequestHandler):
             if not isinstance(result, dict):
                 raise ValueError("Provider response must be a JSON object.")
             normalized = normalize(op, result)
-            if len(normalized.get("code", normalized.get("fixedCode", ""))) > 100000:
-                raise ValueError("Provider output is too large.")
+            encoded = json.dumps(normalized, ensure_ascii=False).encode("utf-8")
+            if len(encoded) > MAX_MODEL_OUTPUT_BYTES:
+                raise ValueError("The AI provider output is too large.")
             self._send_json(normalized)
         except urllib.error.HTTPError as e:
             self._send_json({"error": "The AI provider rejected the request (HTTP %d). Check the server key, base URL and model." % e.code}, 502)
