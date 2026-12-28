@@ -61,7 +61,15 @@ PROMPTS = {
 
 
 def run(command, cwd=None, timeout=120):
-    result = subprocess.run(command, cwd=str(cwd) if cwd else None,
+    # Generated code is untrusted. Do not pass API keys, CI tokens or other
+    # repository secrets to compilers/interpreters executing model output.
+    allowed_env = (
+        "PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL",
+        "JAVA_HOME", "DOTNET_ROOT", "DOTNET_CLI_HOME", "NUGET_PACKAGES",
+        "GOROOT", "GOPATH", "JULIA_DEPOT_PATH",
+    )
+    safe_env = {key: os.environ[key] for key in allowed_env if key in os.environ}
+    result = subprocess.run(command, cwd=str(cwd) if cwd else None, env=safe_env,
                             text=True, capture_output=True, timeout=timeout)
     if result.returncode:
         raise RuntimeError("Command failed: " + " ".join(command) + "\n" +
