@@ -4,7 +4,7 @@
 (function () {
   'use strict';
   const K = window.KX;
-  const { $, $$, toast, escapeHtml } = K.core;
+  const { $, $, toast, escapeHtml, safeCssColor, safeStrongMarkup, safeQuantity } = K.core;
   K.ui.injectChrome();
 
   const PROJECTS = (window.KODRIXA_DATA && window.KODRIXA_DATA.hardware) || [];
@@ -31,11 +31,12 @@
     const height = 96 + rows.length * 44;
     const rowSvg = rows.map((wire, index) => {
       const y = 82 + index * 44;
+      const color = safeCssColor(wire.color);
       return '<g>' +
         '<text x="36" y="' + (y + 3) + '" font-size="8.5" fill="#4c4666">' + escapeHtml(wire.from) + '</text>' +
-        '<circle cx="198" cy="' + y + '" r="3.4" fill="' + wire.color + '"/>' +
-        '<path d="M198 ' + y + ' H262" stroke="' + wire.color + '" stroke-width="2" stroke-linecap="round"/>' +
-        '<circle cx="262" cy="' + y + '" r="3.4" fill="' + wire.color + '"/>' +
+        '<circle cx="198" cy="' + y + '" r="3.4" fill="' + color + '"/>' +
+        '<path d="M198 ' + y + ' H262" stroke="' + color + '" stroke-width="2" stroke-linecap="round"/>' +
+        '<circle cx="262" cy="' + y + '" r="3.4" fill="' + color + '"/>' +
         '<text x="274" y="' + (y + 3) + '" font-size="8.5" fill="#4c4666">' + escapeHtml(wire.to) + '</text>' +
         '</g>';
     }).join('');
@@ -65,7 +66,7 @@
       '<h3>' + escapeHtml(p.title) + '</h3>' +
       '<p>' + escapeHtml(p.description) + '</p>' +
       '<div class="hw-card-foot"><span class="hw-parts">' + p.components.length + ' components · ' + p.wiring.length + ' connections</span>' +
-      '<button type="button" class="button button-primary button-small" data-open="' + p.id + '">Open build ' + K.ui.ICON.arrow + '</button></div>' +
+      '<button type="button" class="button button-primary button-small" data-open="' + escapeHtml(p.id) + '"'>Open build ' + K.ui.ICON.arrow + '</button></div>' +
       '</article>'
     ).join('');
   }
@@ -112,12 +113,12 @@
     if (!codeEditor) codeEditor = K.editor.create($('#hwCodeWrap'), { language: 'cpp', value: p.code, filename: p.filename, height: '340px' });
     else { codeEditor.setFilename(p.filename); codeEditor.setValue(p.code); }
     $('#hwComponents').innerHTML = '<table class="components-table"><thead><tr><th>Component</th><th>Qty</th><th>Notes</th></tr></thead><tbody>' +
-      p.components.map((c) => '<tr><td>' + escapeHtml(c.name) + '</td><td>' + c.qty + '</td><td>' + escapeHtml(c.note) + '</td></tr>').join('') + '</tbody></table>';
+      p.components.map((c) => '<tr><td>' + escapeHtml(c.name) + '</td><td>' + safeQuantity(c.qty) + '</td><td>' + escapeHtml(c.note) + '</td></tr>').join('') + '</tbody></table>';
     $('#hwWiringSvg').innerHTML = wiringSvg(p);
     $('#hwWiringList').innerHTML = '<ul class="wiring-list">' + p.wiring.map((w) =>
       '<li><span class="wire-swatch" style="background:' + w.color + '"></span><div><strong>' + escapeHtml(w.from) + '</strong> → <strong>' + escapeHtml(w.to) + '</strong><br>' + escapeHtml(w.note) + '</div></li>'
     ).join('') + '</ul>';
-    $('#hwGuide').innerHTML = '<ol class="guide-list">' + p.guide.map((g) => '<li>' + g + '</li>').join('') + '</ol>';
+    $('#hwGuide').innerHTML = '<ol class="guide-list">' + p.guide.map((g) => '<li>' + safeStrongMarkup(g) + '</li>').join('') + '</ol>';
     selectTab('code');
     detailEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
     K.core.announce('Opened project: ' + p.title);
