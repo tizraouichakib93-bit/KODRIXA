@@ -141,7 +141,17 @@ window.KX = window.KX || {};
 
   function translate(source, from, to) {
     if (from === to) return { supported: true, code: source, limitations: [], note: 'Source and target are the same language; returned unchanged.' };
-    const fromCap = K.languages.get(from).cap.translate;
+    const fromLanguage = K.languages.get(from);
+    const toLanguage = K.languages.get(to);
+    if (fromLanguage.aiOnly || toLanguage.aiOnly) {
+      return {
+        supported: false,
+        code: '',
+        limitations: ['' + (fromLanguage.aiOnly ? fromLanguage.name : toLanguage.name) + ' translation requires the live AI backend. The local structural translator has no verified parser/emitter for this language yet.'],
+        note: 'No partial translation was presented as a completed result.'
+      };
+    }
+    const fromCap = fromLanguage.cap.translate;
     const toCap = K.languages.get(to).cap.translate;
     if (fromCap === 'none' || toCap === 'none') {
       return { supported: false, code: '', limitations: [K.languages.get(from).name + ' → ' + K.languages.get(to).name + ' is not a supported translation pair (markup/SQL are not general-purpose translation targets).'] };
