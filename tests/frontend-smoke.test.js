@@ -32,6 +32,8 @@ test("the local generator returns non-empty output for every registered language
     } else if (language === "html") {
       assert.match(result.code, /<!DOCTYPE html>/i);
       assert.match(result.code, /<main|<article|<section/i);
+    } else if (language === "ruby") {
+      assert.match(result.code, /\.upto\(/, "ruby should use its idiomatic numeric iteration");
     } else {
       assert.match(result.code, /\bfor\b/, language + " should contain the counting loop");
     }
