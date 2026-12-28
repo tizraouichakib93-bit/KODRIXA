@@ -20,11 +20,17 @@ import os
 import re
 import sys
 import time
+import secrets
+import hmac
+from http.cookies import SimpleCookie
 from collections import defaultdict, deque
 from urllib.parse import urlsplit
 import urllib.error
 import urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from auth import AuthError, AuthStore
 
 # Serve the frontend from ../docs (repo root/docs), regardless of the
 # directory the server is launched from.
@@ -35,6 +41,8 @@ RATE_WINDOW = 60
 RATE_LIMIT = 12
 MAX_RATE_BUCKETS = 5000
 RATE_BUCKETS = defaultdict(deque)
+AUTH_DB = os.environ.get("KODRIXA_DB_PATH", os.path.join(os.path.dirname(__file__), "kodrixa.sqlite3"))
+AUTH = AuthStore(AUTH_DB)
 OPS = ("generate", "translate", "debug", "explain")
 
 SYSTEM_PROMPTS = {
@@ -236,14 +244,50 @@ class Handler(SimpleHTTPRequestHandler):
         bucket.append(now)
         return False
 
-    def _send_json(self, obj, status=200):
+    def _send_json(self, obj, status=200, headers=None):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        for name, value in (headers or []):
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
+
+    def _cookie(self, name):
+        jar = SimpleCookie()
+        try:
+            jar.load(self.headers.get("Cookie", ""))
+            morsel = jar.get(name)
+            return morsel.value if morsel else ""
+        except Exception:
+            return ""
+
+    def _cookie_headers(self, session=None, csrf=None, clear=False):
+        secure = "; Secure" if os.environ.get("KODRIXA_COOKIE_SECURE") == "1" else ""
+        if clear:
+            return [
+                ("Set-Cookie", "kx_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" + secure),
+                ("Set-Cookie", "kx_csrf=; Path=/; SameSite=Strict; Max-Age=0" + secure),
+            ]
+        headers = []
+        if session is not None:
+            headers.append(("Set-Cookie", "kx_session=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=604800%s" % (session, secure)))
+        if csrf is not None:
+            headers.append(("Set-Cookie", "kx_csrf=%s; Path=/; SameSite=Strict; Max-Age=604800%s" % (csrf, secure)))
+        return headers
+
+    def _current_session(self):
+        return AUTH.get_session(self._cookie("kx_session"))
+
+    def _csrf_ok(self, expected=None):
+        cookie = self._cookie("kx_csrf")
+        supplied = self.headers.get("X-CSRF-Token", "")
+        token = expected if expected is not None else cookie
+        return bool(cookie and supplied and token and
+                    hmac.compare_digest(cookie, token) and
+                    hmac.compare_digest(supplied, token))
 
     def _blocked_static(self):
         path = self.path.split("?", 1)[0].split("#", 1)[0]
@@ -265,6 +309,17 @@ class Handler(SimpleHTTPRequestHandler):
                 "mode": "live" if configured() else "demo",
             })
             return
+        if path == "/api/auth/csrf":
+            token = secrets.token_urlsafe(32)
+            self._send_json({"csrf": token}, headers=self._cookie_headers(csrf=token))
+            return
+        if path == "/api/auth/me":
+            session = self._current_session()
+            if not session:
+                self._send_json({"error": "Authentication required."}, 401)
+            else:
+                self._send_json({"user": session["user"], "csrf": session["csrf"]})
+            return
         if path.startswith("/api/"):
             self._send_json({"error": "Unknown API endpoint."}, 404)
             return
@@ -281,12 +336,9 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
-        if not path.startswith("/api/"):
-            self._send_json({"error": "Unknown endpoint."}, 404)
-            return
-        op = path[len("/api/"):]
-        if op not in OPS:
-            self._send_json({"error": "Unknown API operation."}, 404)
+        auth_routes = ("/api/auth/register", "/api/auth/login", "/api/auth/logout")
+        if path not in auth_routes and not (path.startswith("/api/") and path[len("/api/"):] in OPS):
+            self._send_json({"error": "Unknown API endpoint."}, 404)
             return
         if not self._same_origin():
             self._send_json({"error": "Cross-origin API requests are not allowed."}, 403)
@@ -296,9 +348,6 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
             self._send_json({"error": "Content-Type must be application/json."}, 415)
-            return
-        if not configured():
-            self._send_json({"error": "Live AI is not configured. Set KODRIXA_API_KEY on the server; the site is running in demo mode."}, 503)
             return
         try:
             length = int(self.headers.get("Content-Length", 0))
@@ -314,6 +363,47 @@ class Handler(SimpleHTTPRequestHandler):
         except (ValueError, UnicodeDecodeError):
             self._send_json({"error": "Invalid JSON body."}, 400)
             return
+
+        if path in auth_routes:
+            if path == "/api/auth/logout":
+                session_token = self._cookie("kx_session")
+                session = AUTH.get_session(session_token)
+                if not session or not self._csrf_ok(session["csrf"]):
+                    self._send_json({"error": "Authentication or security token expired."}, 401)
+                    return
+                AUTH.delete_session(session_token)
+                self._send_json({"ok": True}, headers=self._cookie_headers(clear=True))
+                return
+            if not self._csrf_ok():
+                self._send_json({"error": "Security token expired. Refresh the page and try again."}, 403)
+                return
+            if path == "/api/auth/register":
+                try:
+                    user = AUTH.register(payload.get("email"), payload.get("password"))
+                except AuthError as exc:
+                    self._send_json({"error": str(exc)}, 400)
+                    return
+            else:
+                user = AUTH.authenticate(payload.get("email"), payload.get("password"))
+                if not user:
+                    self._send_json({"error": "Email or password is incorrect."}, 401)
+                    return
+            token, csrf = AUTH.create_session(user["id"])
+            self._send_json({"user": user, "csrf": csrf},
+                            headers=self._cookie_headers(session=token, csrf=csrf))
+            return
+
+        session = self._current_session()
+        if not session:
+            self._send_json({"error": "Sign in to use KODRIXA AI tools."}, 401)
+            return
+        if not self._csrf_ok(session["csrf"]):
+            self._send_json({"error": "Security token expired. Refresh the page and try again."}, 403)
+            return
+        op = path[len("/api/"):]
+        if not configured():
+            self._send_json({"error": "Live AI is not configured. Set KODRIXA_API_KEY on the server; the site is running in demo mode."}, 503)
+            return
         try:
             validate_payload(op, payload)
             result = call_provider(op, payload)
@@ -324,7 +414,6 @@ class Handler(SimpleHTTPRequestHandler):
                 raise ValueError("Provider output is too large.")
             self._send_json(normalized)
         except urllib.error.HTTPError as e:
-            # Never echo provider bodies (they can contain account details).
             self._send_json({"error": "The AI provider rejected the request (HTTP %d). Check the server key, base URL and model." % e.code}, 502)
         except urllib.error.URLError:
             self._send_json({"error": "Could not reach the AI provider. Check KODRIXA_API_BASE and your network."}, 502)
