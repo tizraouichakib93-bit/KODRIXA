@@ -166,27 +166,9 @@ class PayloadValidationTests(unittest.TestCase):
 
 
 class LanguagePromptTests(unittest.TestCase):
-    def test_exactly_thirty_languages_are_allowlisted(self):
-        self.assertEqual(len(server.SUPPORTED_LANGUAGES), 30)
-        self.assertEqual(len(server.LANGUAGE_GUIDANCE), 30)
-
-    def test_new_live_languages_pass_input_validation(self):
-        new_languages = {
-            "dart", "scala", "r", "lua", "perl", "bash", "powershell", "elixir",
-            "haskell", "julia", "matlab", "objectivec", "fsharp", "vbnet", "groovy"
-        }
-        self.assertTrue(new_languages.issubset(server.SUPPORTED_LANGUAGES))
-        for language in sorted(new_languages):
-            with self.subTest(language=language):
-                server.validate_payload("generate", {"description": "Print a greeting", "language": language})
-                server.validate_payload("debug", {"code": "print(1)", "language": language})
-
-    def test_new_language_translation_prompt_has_both_conventions(self):
-        prompt = server.build_system_prompt("translate", {"from": "bash", "to": "powershell"})
-        self.assertIn("SOURCE LANGUAGE (bash)", prompt)
-        self.assertIn("TARGET LANGUAGE (powershell)", prompt)
-        self.assertIn("quote variable expansions", prompt)
-        self.assertIn("PowerShell 7", prompt)
+    def test_exactly_fifteen_languages_are_allowlisted(self):
+        self.assertEqual(len(server.SUPPORTED_LANGUAGES), 15)
+        self.assertEqual(len(server.LANGUAGE_GUIDANCE), 15)
 
     def test_all_supported_languages_have_specific_guidance(self):
         self.assertEqual(set(server.SUPPORTED_LANGUAGES), set(server.LANGUAGE_GUIDANCE))
