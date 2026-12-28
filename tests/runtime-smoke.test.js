@@ -148,7 +148,7 @@ test("generated Ruby runs correctly", (t) => {
 
 test("generated SQL executes in SQLite and returns rows", (t) => {
   if (!commandExists("sqlite3")) return t.skip("sqlite3 CLI is not installed locally");
-  const result = K.generate.run("Create a table of students and query their scores", "sql");
+  const result = K.generate.run("Create table students and query their scores", "sql");
   assert.equal(result.supported, true);
   const output = run("sqlite3", ["-batch", "-noheader", ":memory:"], { input: result.code });
   assert.match(output, /alpha|beta|gamma/i);
