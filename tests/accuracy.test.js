@@ -106,4 +106,3 @@ for (const [language, runner] of Object.entries(RUNNERS)) {
     }
   });
 }
-
