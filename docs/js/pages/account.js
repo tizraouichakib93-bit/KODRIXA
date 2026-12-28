@@ -2,6 +2,7 @@
 window.KX = window.KX || {};
 (function (K) {
   'use strict';
+  K.ui.injectChrome();
   const $ = K.core.$;
   let mode = 'login';
   const form = $('#authForm');
