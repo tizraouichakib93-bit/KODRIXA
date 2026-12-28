@@ -37,7 +37,7 @@ function generated(language) {
   return result.code;
 }
 function assertFibonacci(stdout, language) {
-  const values = stdout.match(/-?\\d+/g) || [];
+  const values = stdout.match(/-?\d+/g) || [];
   assert.deepEqual(values.slice(-5), ["0", "1", "1", "2", "3"], language + " runtime output");
 }
 
