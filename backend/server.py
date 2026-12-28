@@ -112,13 +112,13 @@ def build_system_prompt(op, payload):
         target = payload.get("to", "unknown")
         return (
             SYSTEM_PROMPTS[op]
-            + "\\nSOURCE LANGUAGE (" + source + "): " + LANGUAGE_GUIDANCE.get(source, "Preserve source semantics.")
-            + "\\nTARGET LANGUAGE (" + target + "): " + LANGUAGE_GUIDANCE.get(target, "Use idiomatic standard syntax and required imports.")
-            + "\\nTranslate the entire supplied program, not just a representative fragment. Preserve input/output behavior, loop bounds, numeric precision, null/error behavior and mutability. If a library feature has no equivalent, report it rather than inventing an API."
+            + "\nSOURCE LANGUAGE (" + source + "): " + LANGUAGE_GUIDANCE.get(source, "Preserve source semantics.")
+            + "\nTARGET LANGUAGE (" + target + "): " + LANGUAGE_GUIDANCE.get(target, "Use idiomatic standard syntax and required imports.")
+            + "\nTranslate the entire supplied program, not just a representative fragment. Preserve input/output behavior, loop bounds, numeric precision, null/error behavior and mutability. If a library feature has no equivalent, report it rather than inventing an API."
         )
     language = payload.get("language", "unknown")
     guidance = LANGUAGE_GUIDANCE.get(language, "Use idiomatic standard syntax and required imports.")
-    return SYSTEM_PROMPTS[op] + "\\nLANGUAGE-SPECIFIC REQUIREMENTS (" + language + "): " + guidance
+    return SYSTEM_PROMPTS[op] + "\nLANGUAGE-SPECIFIC REQUIREMENTS (" + language + "): " + guidance
 
 
 def configured():
