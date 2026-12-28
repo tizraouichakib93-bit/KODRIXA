@@ -2,7 +2,7 @@
 
 **Your next idea. Already in code.**
 
-KODRIXA is a bright, multi-page web platform of five focused code tools covering **15 programming languages** (C front and center ★):
+KODRIXA is a bright, multi-page web platform of five focused code tools covering **30 programming languages** (C front and center ★):
 
 | Tool | What it does |
 |---|---|
@@ -18,7 +18,7 @@ Every result lands in a syntax-highlighted, fully editable editor with copy and 
 
 ## Two honest modes
 
-- **Demo mode (default):** a bundled engine runs entirely in your browser — no network, no keys, no pretending. Generation composes programs from an intermediate representation for a limited set of recognized patterns. Requests outside that subset are now rejected clearly in demo mode instead of returning a misleading generic starter. Full natural-language generation requires the live AI backend.
+- **Demo mode (default):** a bundled engine runs entirely in your browser — no network, no keys, no pretending. Local generation is available only for the 15 languages with a verified local emitter and a limited set of recognized patterns. The additional 15 languages are clearly marked as live-AI-only; generation, translation and explanation are not faked in demo mode. Requests outside the supported subset are rejected clearly rather than returning a misleading starter.
 - **Live AI mode:** run the Python backend with a provider key and the same interface switches to real AI generation, translation, debugging and explanation. The key stays server-side and never reaches frontend JavaScript. The header pill always tells you which engine answered.
 
 ## Repository structure
@@ -37,7 +37,7 @@ KODRIXA/
 │   ├── js/                # Vanilla JS modules under the window.KX namespace
 │   │   ├── core.js        # DOM, toast, clipboard, download, a11y helpers
 │   │   ├── ui.js          # Header/footer chrome, mode badge, state helpers
-│   │   ├── languages.js   # 15-language registry + capability matrix
+│   │   ├── languages.js   # 30-language registry + capability matrix
 │   │   ├── generate.js    # Intent detection + parameter extraction → IR
 │   │   ├── synth.js       # IR → real source code, per-language emitters
 │   │   ├── editor.js      # Editable editor (textarea over highlighted pre)
@@ -141,4 +141,4 @@ Open `account.html` to create an account or sign in. Passwords must be 12–128 
 
 ## Code generation quality
 
-The live generation prompt now includes explicit quality requirements: implement the requested behavior rather than a generic demo, use meaningful names, prefer mutable variables for changing/input values, reserve constants for genuinely immutable configuration, validate input, handle edge cases, include imports and entry points, and avoid placeholders. The backend adds separate language-specific instructions for all 15 registered languages (including Rust ownership, Kotlin null safety, SQL parameterization and HTML accessibility), uses operation-specific output budgets, and rejects provider-truncated responses. Translation prompts preserve mutability semantics. In demo mode, unrecognized free-form requests are rejected honestly instead of being presented as complete programs. The model can still make mistakes; generated code must be reviewed and compiled/tested before use. The backend also bounds model output, validates debugger line ranges, and rejects incomplete or mismatched line-by-line explanations. These checks improve response integrity but do not replace compilation and language-specific tests. CI also checks frontend JavaScript syntax and exercises the local generator across all 15 advertised language entries, including an executed JavaScript Fibonacci sample. This does not yet mean every generated C/C++/Java/Rust/etc. program is compiled.
+The live generation prompt now includes explicit quality requirements: implement the requested behavior rather than a generic demo, use meaningful names, prefer mutable variables for changing/input values, reserve constants for genuinely immutable configuration, validate input, handle edge cases, include imports and entry points, and avoid placeholders. The backend adds separate language-specific instructions for all 30 registered languages (including Rust ownership, Kotlin null safety, SQL parameterization and HTML accessibility), uses operation-specific output budgets, and rejects provider-truncated responses. Translation prompts preserve mutability semantics. In demo mode, unrecognized free-form requests are rejected honestly instead of being presented as complete programs. The model can still make mistakes; generated code must be reviewed and compiled/tested before use. The 30-language registry contains 15 local-demo profiles and 15 additional live-AI-only languages; the latter require the authenticated Python backend. The backend also bounds model output, validates debugger line ranges, and rejects incomplete or mismatched line-by-line explanations. These checks improve response integrity but do not replace compilation and language-specific tests. CI also checks frontend JavaScript syntax and exercises the local generator across its 15 verified local profiles and explicitly verifies that the 15 additional AI-only languages are rejected in demo mode, including an executed JavaScript Fibonacci sample. This does not yet mean every generated C/C++/Java/Rust/etc. program is compiled.
