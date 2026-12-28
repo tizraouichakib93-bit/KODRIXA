@@ -35,6 +35,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from auth import AuthError, AuthStore
+from workspace import WorkspaceConflict, WorkspaceError, WorkspaceStore
 from security_features import RedisRateLimiter, provisioning_uri, send_password_reset_email
 
 # Serve the frontend from ../docs (repo root/docs), regardless of the
@@ -117,6 +118,7 @@ AUTH_DB = validate_auth_db_path(
     ROOT,
 )
 AUTH = AuthStore(AUTH_DB)
+WORKSPACE = WorkspaceStore(AUTH_DB)
 OPS = ("generate", "translate", "debug", "explain")
 
 LANGUAGE_GUIDANCE = {
@@ -814,6 +816,24 @@ class Handler(SimpleHTTPRequestHandler):
             else:
                 self._send_json({"user": session["user"], "csrf": session["csrf"]})
             return
+        if path == "/api/workspace/projects":
+            session = self._current_session()
+            if not session:
+                self._send_json({"error": "Sign in to access your projects."}, 401)
+            else:
+                self._send_json({"projects": WORKSPACE.list_projects(session["user"]["id"])})
+            return
+        project_match = re.fullmatch(r"/api/workspace/projects/([1-9][0-9]*)(/revisions)?", path)
+        if project_match:
+            session = self._current_session()
+            if not session:
+                self._send_json({"error": "Sign in to access your projects."}, 401)
+            elif project_match.group(2):
+                self._send_json({"revisions": WORKSPACE.list_revisions(session["user"]["id"], int(project_match.group(1)))})
+            else:
+                project = WORKSPACE.get_project(session["user"]["id"], int(project_match.group(1)))
+                self._send_json({"project": project} if project else {"error": "Project not found."}, 200 if project else 404)
+            return
         if path.startswith("/api/"):
             self._send_json({"error": "Unknown API endpoint."}, 404)
             return
@@ -836,8 +856,10 @@ class Handler(SimpleHTTPRequestHandler):
             "/api/auth/mfa/disable", "/api/auth/password/reset/request",
             "/api/auth/password/reset/confirm",
         )
+        workspace_routes = ("/api/workspace/projects", "/api/workspace/save", "/api/workspace/delete")
+        is_workspace_route = path in workspace_routes
         is_ai_route = path.startswith("/api/") and path[len("/api/"):] in OPS
-        if path not in auth_routes and not is_ai_route:
+        if path not in auth_routes and not is_ai_route and not is_workspace_route:
             self._send_json({"error": "Unknown API endpoint."}, 404)
             return
         if not self._same_origin():
@@ -891,6 +913,33 @@ class Handler(SimpleHTTPRequestHandler):
         except (ValueError, UnicodeDecodeError):
             self.close_connection = True
             self._send_json({"error": "Invalid JSON body."}, 400)
+            return
+
+        if is_workspace_route:
+            session = self._current_session()
+            if not session or not self._csrf_ok(session["csrf"]):
+                self._send_json({"error": "Authentication or security token expired."}, 401)
+                return
+            user_id = session["user"]["id"]
+            try:
+                if path == "/api/workspace/projects":
+                    project = WORKSPACE.save_project(user_id, payload)
+                    self._send_json({"project": project}, 201 if project["version"] == 1 else 200)
+                elif path == "/api/workspace/save":
+                    project = WORKSPACE.save_project(user_id, payload)
+                    self._send_json({"project": project})
+                else:
+                    project_id = payload.get("id")
+                    if isinstance(project_id, bool) or not isinstance(project_id, int) or project_id <= 0:
+                        raise WorkspaceError("Invalid project identifier.")
+                    if not WORKSPACE.delete_project(user_id, project_id):
+                        self._send_json({"error": "Project not found."}, 404)
+                    else:
+                        self._send_json({"ok": True})
+            except WorkspaceConflict as exc:
+                self._send_json({"error": str(exc), "conflict": True}, 409)
+            except WorkspaceError as exc:
+                self._send_json({"error": str(exc)}, 400)
             return
 
         if path in auth_routes:
