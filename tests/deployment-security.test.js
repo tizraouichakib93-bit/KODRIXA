@@ -54,7 +54,7 @@ test("Redis uses a private ACL file and only the commands needed by the limiter"
 test("Caddy terminates TLS and overwrites client forwarding metadata", () => {
   const caddy = read("Caddyfile");
   assert.match(caddy, /reverse_proxy app:8000/);
-  assert.match(caddy, /header_up X-Forwarded-For \{remote_host\}/);
+  assert.match(caddy, /header_up X-Forwarded-For \{http\.request\.remote\.host\}/);
   assert.match(caddy, /header_down -Strict-Transport-Security/);
   assert.match(caddy, /Strict-Transport-Security "max-age=31536000"/);
   assert.match(caddy, /X-Content-Type-Options "nosniff"/);

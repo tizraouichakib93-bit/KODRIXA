@@ -14,7 +14,7 @@
         # HSTS is added at this edge; remove the identical upstream header.
         header_down -Strict-Transport-Security
         # Overwrite, do not append, so a client cannot spoof its source IP.
-        header_up X-Forwarded-For {remote_host}
+        header_up X-Forwarded-For {http.request.remote.host}
         header_up X-Forwarded-Proto {scheme}
     }
 }
