@@ -33,7 +33,7 @@ test("the local generator returns non-empty output for every registered language
       assert.match(result.code, /<!DOCTYPE html>/i);
       assert.match(result.code, /<main|<article|<section/i);
     } else {
-      assert.match(result.code, /\\bfor\\b/, language + " should contain the counting loop");
+      assert.match(result.code, /\bfor\b/, language + " should contain the counting loop");
     }
   }
 });
