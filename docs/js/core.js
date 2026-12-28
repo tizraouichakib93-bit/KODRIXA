@@ -10,7 +10,7 @@ window.KX = window.KX || {};
     const color = String(value == null ? '' : value).trim();
     return /^#[0-9a-f]{6}$/i.test(color) ? color : '#64748b';
   };
-  const safeStrongMarkup = (value) => escapeHtml(value).replace(/&lt;(\\/?)strong&gt;/gi, '<$1strong>');
+  const safeStrongMarkup = (value) => escapeHtml(value).replace(/&lt;(\/?)strong&gt;/gi, '<$1strong>');
   const safeQuantity = (value) => Number.isSafeInteger(value) && value >= 0 && value <= 9999 ? String(value) : '—';
   const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms == null ? 120 : ms); }; };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
