@@ -1,6 +1,7 @@
 name: Tests
 
 on:
+  workflow_dispatch:
   pull_request:
   push:
     branches: [main, security-and-quality-upgrade]
@@ -45,12 +46,13 @@ jobs:
         shell: bash
         env:
           LIVE_AI_KEY: ${{ secrets.KODRIXA_API_KEY }}
+          RUN_LIVE_AI_MATRIX: ${{ vars.RUN_LIVE_AI_LANGUAGE_MATRIX }}
         run: |
-          if [ -n "$LIVE_AI_KEY" ]; then
+          if [ "$RUN_LIVE_AI_MATRIX" = "true" ] && [ -n "$LIVE_AI_KEY" ]; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "KODRIXA_API_KEY is not configured; the 15-language live-AI runtime matrix will be skipped."
+            echo "Live-AI language matrix is opt-in. Set repository variable RUN_LIVE_AI_LANGUAGE_MATRIX=true and secret KODRIXA_API_KEY to enable it."
           fi
       - uses: actions/setup-python@v5
         if: steps.live-ai-secret.outputs.enabled == 'true'
