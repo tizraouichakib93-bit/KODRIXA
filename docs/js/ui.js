@@ -48,6 +48,7 @@ window.KX = window.KX || {};
       '<div class="container footer-inner">' +
       '<div class="footer-brand"><span class="brand-mark">' + ICON.logo + '</span><div><strong>KODRIXA</strong><p>Your next idea. Already in code.</p></div></div>' +
       '<nav class="footer-links" aria-label="Footer">' + NAV.map(([id, href, label]) => '<a href="' + href + '">' + label + '</a>').join('') + '</nav>' +
+      '<div class="footer-credit"><span>Designed &amp; developed by <strong>CHAKIB TIZRAOUI</strong></span><span class="footer-credit-mark">KODRIXA <b>·</b> LUXURY EDITION</span></div>' +
       '<p class="footer-note">The bundled engine runs entirely in your browser (demo mode). For live AI, run <code>python backend/server.py</code> with a provider key set server-side. Keys never reach frontend JavaScript.</p>' +
       '</div>';
     document.body.appendChild(footer);
