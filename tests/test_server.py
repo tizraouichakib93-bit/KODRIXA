@@ -45,6 +45,25 @@ class PayloadValidationTests(unittest.TestCase):
 
 
 
+class LanguagePromptTests(unittest.TestCase):
+    def test_all_supported_languages_have_specific_guidance(self):
+        self.assertEqual(set(server.SUPPORTED_LANGUAGES), set(server.LANGUAGE_GUIDANCE))
+        for language in sorted(server.SUPPORTED_LANGUAGES):
+            with self.subTest(language=language):
+                prompt = server.build_system_prompt("generate", {"language": language})
+                self.assertIn("LANGUAGE-SPECIFIC REQUIREMENTS (" + language + ")", prompt)
+                self.assertIn(server.LANGUAGE_GUIDANCE[language], prompt)
+
+    def test_translation_prompt_covers_both_language_directions(self):
+        prompt = server.build_system_prompt(
+            "translate", {"from": "python", "to": "rust"}
+        )
+        self.assertIn("SOURCE LANGUAGE (python)", prompt)
+        self.assertIn("TARGET LANGUAGE (rust)", prompt)
+        self.assertIn("ownership/borrowing", prompt)
+        self.assertIn("Translate the entire supplied program", prompt)
+
+
 class ProviderOutputValidationTests(unittest.TestCase):
     def test_generation_output_is_normalized(self):
         self.assertEqual(
