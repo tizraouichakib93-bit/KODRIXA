@@ -49,6 +49,11 @@ For registration and sign-in, the browser first obtains a CSRF token, then submi
 - Provider responses are capped at 512 KiB. Normalized model output is capped at 256 KiB and individual fields/lists are bounded.
 - The static server disables directory listings, decodes paths before checking them, blocks dotfiles, private directories, database/WAL files and sensitive backend/configuration extensions. The auth database path is rejected if it resolves inside the public `docs/` tree.
 - JSON API requests require a single valid `Content-Length`, reject chunked or compressed bodies, and reject unknown operation fields before provider calls.
+- Request JSON rejects duplicate object keys and non-standard numeric constants such as `NaN` and `Infinity`; excessive nesting and incomplete bodies are returned as controlled client errors.
+- State-changing requests require exactly one `Origin` and one `Host` header. User-info and malformed ports are rejected before the origin/host allowlist is checked.
+- Both the session and CSRF cookies are `HttpOnly` and `SameSite=Strict`; the browser receives the CSRF value in the same-origin JSON response and does not read cookies through JavaScript.
+- Curated hardware HTML permits only explicitly escaped text plus exact `<strong>` tags. Wiring colors must be six-digit hexadecimal values, and displayed quantities must be bounded non-negative integers.
+- Git ignores local SQLite databases and sidecars, database backups, logs and private certificate containers to reduce accidental publication of runtime data.
 - Login and account creation have separate per-IP limits (5 sign-in attempts per 15 minutes; 3 registrations per hour), in addition to the general API limit. These in-memory limits are per process and must be supplemented at the reverse proxy for multi-worker deployments.
 - Responses add a restrictive Content Security Policy, same-origin isolation/resource policies and additional browser hardening headers. HSTS is emitted only when `KODRIXA_COOKIE_SECURE=1`; GitHub Pages documents carry a CSP meta policy because GitHub Pages does not expose arbitrary response-header configuration.
 - Public-interface binding fails closed unless secure cookies are enabled and explicit hostnames are configured. Secure-cookie mode rejects non-HTTPS Origin values.
