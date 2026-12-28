@@ -32,7 +32,6 @@ class AuthStore:
         with self._db() as db:
             # WAL lets concurrent request threads read while a short write is active.
             db.execute("PRAGMA journal_mode = WAL")
-            db.execute("PRAGMA synchronous = NORMAL")
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS users (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -61,6 +60,9 @@ class AuthStore:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys = ON")
         db.execute("PRAGMA busy_timeout = 10000")
+        # synchronous is connection-scoped in SQLite, so apply it to every
+        # request connection rather than only the initialization connection.
+        db.execute("PRAGMA synchronous = NORMAL")
         return db
 
     @contextmanager
