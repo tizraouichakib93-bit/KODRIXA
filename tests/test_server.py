@@ -459,6 +459,7 @@ class AuthenticationRouteIntegrationTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.previous_auth = server.AUTH
+        self.previous_workspace = server.WORKSPACE
         self.previous_hosts = os.environ.get("KODRIXA_ALLOWED_HOSTS")
         self.previous_key = os.environ.get("KODRIXA_API_KEY")
         self.previous_cookie_secure = os.environ.get("KODRIXA_COOKIE_SECURE")
@@ -467,7 +468,10 @@ class AuthenticationRouteIntegrationTests(unittest.TestCase):
         os.environ.pop("KODRIXA_COOKIE_SECURE", None)
         with server.RATE_LOCK:
             server.RATE_BUCKETS.clear()
-        server.AUTH = AuthStore(str(pathlib.Path(self.temp.name) / "routes.sqlite3"))
+        route_db = str(pathlib.Path(self.temp.name) / "routes.sqlite3")
+        server.AUTH = AuthStore(route_db)
+        from backend.workspace import WorkspaceStore
+        server.WORKSPACE = WorkspaceStore(route_db)
         self.httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
         self.port = self.httpd.server_address[1]
         self.origin = "http://127.0.0.1:%d" % self.port
@@ -479,6 +483,7 @@ class AuthenticationRouteIntegrationTests(unittest.TestCase):
         self.httpd.server_close()
         self.thread.join(timeout=3)
         server.AUTH = self.previous_auth
+        server.WORKSPACE = self.previous_workspace
         if self.previous_hosts is None:
             os.environ.pop("KODRIXA_ALLOWED_HOSTS", None)
         else:
@@ -523,6 +528,62 @@ class AuthenticationRouteIntegrationTests(unittest.TestCase):
                 key, cookie_value = pair.split("=", 1)
                 cookies[key] = cookie_value
         return cookies
+
+    def register_session(self, email):
+        status, csrf_data, headers = self.request("GET", "/api/auth/csrf")
+        self.assertEqual(status, 200)
+        csrf_cookie = self.cookie_map(headers)["kx_csrf"]
+        status, data, headers = self.request(
+            "POST", "/api/auth/register",
+            {"email": email, "password": "StrongPassword123"},
+            {"Origin": self.origin, "Cookie": "kx_csrf=" + csrf_cookie,
+             "X-CSRF-Token": csrf_data["csrf"]},
+        )
+        self.assertEqual(status, 200)
+        cookies = self.cookie_map(headers)
+        return cookies["kx_session"], cookies["kx_csrf"], data["csrf"]
+
+    def test_workspace_projects_are_authenticated_private_and_versioned(self):
+        alice_session, alice_cookie, alice_csrf = self.register_session(
+            "workspace-alice-" + uuid.uuid4().hex + "@example.com"
+        )
+        headers = {
+            "Origin": self.origin,
+            "Cookie": "kx_session=" + alice_session + "; kx_csrf=" + alice_cookie,
+            "X-CSRF-Token": alice_csrf,
+        }
+        payload = {"title": "My code", "description": "A test project",
+                   "language": "python", "code": "print('hello')"}
+        status, data, _ = self.request("POST", "/api/workspace/projects", payload, headers)
+        self.assertEqual(status, 201)
+        project = data["project"]
+        self.assertEqual(project["version"], 1)
+
+        status, data, _ = self.request("GET", "/api/workspace/projects", headers=headers)
+        self.assertEqual(status, 200)
+        self.assertEqual([item["id"] for item in data["projects"]], [project["id"]])
+
+        stale = dict(payload, id=project["id"], version=1, code="stale")
+        status, data, _ = self.request("POST", "/api/workspace/save", stale, headers)
+        self.assertEqual(status, 200)
+        status, conflict, _ = self.request("POST", "/api/workspace/save", stale, headers)
+        self.assertEqual(status, 409)
+        self.assertTrue(conflict["conflict"])
+
+        bob_session, bob_cookie, bob_csrf = self.register_session(
+            "workspace-bob-" + uuid.uuid4().hex + "@example.com"
+        )
+        bob_headers = {
+            "Cookie": "kx_session=" + bob_session + "; kx_csrf=" + bob_cookie,
+            "X-CSRF-Token": bob_csrf,
+        }
+        status, data, _ = self.request("GET", "/api/workspace/projects", headers=bob_headers)
+        self.assertEqual(status, 200)
+        self.assertEqual(data["projects"], [])
+        status, data, _ = self.request(
+            "GET", "/api/workspace/projects/" + str(project["id"]), headers=bob_headers
+        )
+        self.assertEqual(status, 404)
 
     def test_registration_sets_secure_session_shape_and_ai_requires_csrf(self):
         status, csrf_data, headers = self.request("GET", "/api/auth/csrf")
