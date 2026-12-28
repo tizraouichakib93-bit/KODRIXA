@@ -593,13 +593,13 @@ class Handler(SimpleHTTPRequestHandler):
         if clear:
             return [
                 ("Set-Cookie", "kx_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" + secure),
-                ("Set-Cookie", "kx_csrf=; Path=/; SameSite=Strict; Max-Age=0" + secure),
+                ("Set-Cookie", "kx_csrf=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" + secure),
             ]
         headers = []
         if session is not None:
             headers.append(("Set-Cookie", "kx_session=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=604800%s" % (session, secure)))
         if csrf is not None:
-            headers.append(("Set-Cookie", "kx_csrf=%s; Path=/; SameSite=Strict; Max-Age=604800%s" % (csrf, secure)))
+            headers.append(("Set-Cookie", "kx_csrf=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=604800%s" % (csrf, secure)))
         return headers
 
     def _current_session(self):
