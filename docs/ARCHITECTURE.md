@@ -55,6 +55,8 @@ Model text is untrusted output. Each operation is normalized to the JSON shape e
 
 - Generation and translation require a non-empty program, except that translation may return an empty program only with an explicit limitation report.
 - Debugger issue line numbers must be within the submitted source.
+- Each supported language has dedicated model guidance (C, C++, C#, Java, JavaScript, TypeScript, Go, Rust, Swift, Kotlin, PHP, Python, Ruby, SQL and HTML/CSS), covering language idioms, mutability, runtime conventions and common safety expectations.
+- Provider requests use a lower generation temperature and operation-specific output-token budgets; responses marked as truncated by the provider are rejected instead of being presented as complete programs.
 - Explainer output must account for every non-empty source line, use the corresponding 1-based line number, and quote that source line accurately.
 - Unexpected field types, incomplete explanations and oversized content are rejected rather than displayed as successful results.
 
@@ -80,4 +82,4 @@ These checks improve response integrity, but they do **not** prove that generate
 
 ## 7. Validation
 
-The GitHub Actions workflow compiles backend Python modules and runs the unit and HTTP-route test suite. The tests cover payload validation, model-output normalization, line accuracy, origin/host enforcement, registration, cookie/session behavior, CSRF rejection, password hashing and session limits.
+The GitHub Actions workflow checks every frontend JavaScript file with Node, runs frontend generation smoke tests, compiles backend Python modules, and runs the unit and HTTP-route test suite. The frontend tests verify all 15 registry entries, non-empty local demo output for every registered language on a supported pattern, real JavaScript Fibonacci output and honest rejection of unsupported free-form requests. The backend tests cover language-specific prompt coverage, payload validation, model-output normalization, line accuracy, origin/host enforcement, registration, cookie/session behavior, CSRF rejection, password hashing and session limits. These are smoke and boundary tests, not a claim that every language output has been compiled.
