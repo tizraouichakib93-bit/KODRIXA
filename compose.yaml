@@ -1,0 +1,133 @@
+name: kodrixa
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      KODRIXA_ENV: production
+      KODRIXA_HOST: 0.0.0.0
+      KODRIXA_PORT: "8000"
+      KODRIXA_DB_PATH: /data/kodrixa.sqlite3
+      KODRIXA_COOKIE_SECURE: "1"
+      KODRIXA_ALLOWED_HOSTS: ${KODRIXA_DOMAIN:?Set KODRIXA_DOMAIN in .env}
+      KODRIXA_PUBLIC_URL: https://${KODRIXA_DOMAIN:?Set KODRIXA_DOMAIN in .env}
+      KODRIXA_REDIS_URL: redis://:${KODRIXA_REDIS_PASSWORD:?Set KODRIXA_REDIS_PASSWORD in .env}@redis:6379/0
+      KODRIXA_TRUSTED_PROXY_CIDRS: 172.30.0.2/32
+    expose:
+      - "8000"
+    volumes:
+      - kodrixa_data:/data
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      edge:
+        ipv4_address: 172.30.0.3
+      data:
+        ipv4_address: 172.31.0.3
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 512m
+    cpus: 1.0
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).read()"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command:
+      - sh
+      - -ec
+      - |
+        umask 077
+        printf 'user default on >%s ~kodrixa:limits:* +ping +time +eval +client|setinfo +zremrangebyscore +zcard +zrange +zadd +pexpire\\n' "$KODRIXA_REDIS_PASSWORD" > /tmp/users.acl
+        exec redis-server --appendonly yes --save 60 1000 --maxmemory 128mb --maxmemory-policy noeviction --aclfile /tmp/users.acl --protected-mode yes
+    volumes:
+      - redis_data:/data
+    networks:
+      data:
+        ipv4_address: 172.31.0.4
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 256m
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - redis-cli --user default ping | grep -q PONG
+      interval: 10s
+      timeout: 4s
+      retries: 10
+      start_period: 10s
+    environment:
+      KODRIXA_REDIS_PASSWORD: ${KODRIXA_REDIS_PASSWORD:?Set KODRIXA_REDIS_PASSWORD in .env}
+      REDISCLI_AUTH: ${KODRIXA_REDIS_PASSWORD:?Set KODRIXA_REDIS_PASSWORD in .env}
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      KODRIXA_DOMAIN: ${KODRIXA_DOMAIN:?Set KODRIXA_DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+    networks:
+      edge:
+        ipv4_address: 172.30.0.2
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 256m
+
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+  data:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.31.0.0/24
+
+volumes:
+  kodrixa_data:
+  redis_data:
+  caddy_data:
+  caddy_config:

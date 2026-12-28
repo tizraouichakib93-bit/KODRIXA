@@ -8,6 +8,7 @@ import json
 import threading
 import uuid
 import stat
+import time
 from unittest.mock import patch
 
 
@@ -63,6 +64,20 @@ class PayloadValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unexpected field"):
             server.validate_auth_payload("/api/auth/logout", {"force": True})
         server.validate_auth_payload("/api/auth/logout", {})
+        server.validate_auth_payload("/api/auth/login/mfa", {"code": "123456"})
+        server.validate_auth_payload("/api/auth/mfa/setup", {"password": "StrongPassword123"})
+        server.validate_auth_payload("/api/auth/mfa/enable", {"code": "123456"})
+        server.validate_auth_payload(
+            "/api/auth/mfa/disable",
+            {"password": "StrongPassword123", "code": "123456"},
+        )
+        server.validate_auth_payload(
+            "/api/auth/password/reset/request", {"email": "user@example.com"}
+        )
+        server.validate_auth_payload(
+            "/api/auth/password/reset/confirm",
+            {"token": "t" * 43, "password": "StrongPassword123"},
+        )
 
     def test_strict_request_json_rejects_duplicate_object_keys(self):
         with self.assertRaisesRegex(ValueError, "Duplicate JSON object field"):
@@ -662,7 +677,10 @@ class AuthenticationRouteIntegrationTests(unittest.TestCase):
                 self.assertIn('http-equiv="Content-Security-Policy"', content)
                 self.assertIn("script-src &#39;self&#39;", content)
                 self.assertIn("upgrade-insecure-requests", content)
-                self.assertIn('<meta name="referrer" content="strict-origin-when-cross-origin">', content)
+                if page.name == "account.html":
+                    self.assertIn('<meta name="referrer" content="no-referrer">', content)
+                else:
+                    self.assertIn('<meta name="referrer" content="strict-origin-when-cross-origin">', content)
 
 
 class AuthenticationStoreTests(unittest.TestCase):
@@ -797,6 +815,204 @@ class BoundedResourceTests(unittest.TestCase):
             server.MAX_RATE_BUCKETS = original_max
             with server.RATE_LOCK:
                 server.RATE_BUCKETS.clear()
+
+
+
+class AccountRecoveryAndMfaTests(unittest.TestCase):
+    @staticmethod
+    def totp_code(secret, now=None):
+        import base64
+        import hmac
+        current = int((time.time() if now is None else now) // 30)
+        padded = secret + ("=" * ((8 - len(secret) % 8) % 8))
+        key = base64.b32decode(padded, casefold=True)
+        digest = hmac.new(key, current.to_bytes(8, "big"), "sha1").digest()
+        offset = digest[-1] & 0x0F
+        binary = int.from_bytes(digest[offset:offset + 4], "big") & 0x7FFFFFFF
+        return f"{binary % 1_000_000:06d}"
+
+    def setUp(self):
+        from cryptography.fernet import Fernet
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = AuthStore(str(pathlib.Path(self.temp.name) / "accounts.sqlite3"))
+        self.key = Fernet.generate_key().decode("ascii")
+        self.user = self.store.register("mfa@example.com", "StrongPassword123")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_mfa_secret_is_encrypted_and_totp_setup_generates_one_time_recovery_codes(self):
+        secret = self.store.start_mfa_setup(self.user["id"], self.key)
+        with self.store._db() as db:
+            encrypted = db.execute(
+                "SELECT mfa_secret_encrypted,mfa_enabled FROM users WHERE id=?",
+                (self.user["id"],),
+            ).fetchone()
+        self.assertNotEqual(encrypted["mfa_secret_encrypted"], secret)
+        self.assertEqual(encrypted["mfa_enabled"], 0)
+
+        codes = self.store.confirm_mfa_setup(
+            self.user["id"], self.totp_code(secret), self.key
+        )
+        self.assertEqual(len(codes), 10)
+        self.assertTrue(all(len(code) == 39 for code in codes))
+        self.assertTrue(self.store.authenticate("mfa@example.com", "StrongPassword123")["mfa_enabled"])
+        # The setup TOTP counter is recorded and cannot be replayed.
+        self.assertFalse(self.store.verify_mfa(
+            self.user["id"], self.totp_code(secret), self.key
+        ))
+
+        self.assertTrue(self.store.verify_mfa(self.user["id"], codes[0], self.key))
+        self.assertFalse(self.store.verify_mfa(self.user["id"], codes[0], self.key))
+
+    def test_mfa_login_challenge_is_short_lived_single_use_and_accepts_backup_code(self):
+        secret = self.store.start_mfa_setup(self.user["id"], self.key)
+        codes = self.store.confirm_mfa_setup(
+            self.user["id"], self.totp_code(secret), self.key
+        )
+        challenge = self.store.create_mfa_challenge(self.user["id"])
+        verified = self.store.complete_mfa_challenge(challenge, codes[0], self.key)
+        self.assertEqual(verified["id"], self.user["id"])
+        self.assertTrue(verified["mfa_enabled"])
+        self.assertIsNone(self.store.complete_mfa_challenge(challenge, codes[1], self.key))
+
+    def test_password_reset_is_single_use_and_revokes_existing_sessions(self):
+        session, _csrf = self.store.create_session(self.user["id"])
+        reset = self.store.create_password_reset("MFA@example.com")
+        self.assertIsNotNone(reset)
+        email, token = reset
+        self.assertEqual(email, "mfa@example.com")
+
+        self.assertTrue(self.store.consume_password_reset(token, "NewSecurePassword456"))
+        self.assertIsNone(self.store.get_session(session))
+        self.assertIsNone(self.store.authenticate("mfa@example.com", "StrongPassword123"))
+        self.assertIsNotNone(self.store.authenticate("mfa@example.com", "NewSecurePassword456"))
+        self.assertFalse(self.store.consume_password_reset(token, "AnotherSecurePassword789"))
+
+    def test_unknown_email_does_not_create_a_password_reset_token(self):
+        self.assertIsNone(self.store.create_password_reset("nobody@example.com"))
+        with self.store._db() as db:
+            count = db.execute("SELECT COUNT(*) FROM password_reset_tokens").fetchone()[0]
+        self.assertEqual(count, 0)
+
+    def test_password_reset_rejects_weak_new_password_without_consuming_token(self):
+        _email, token = self.store.create_password_reset("mfa@example.com")
+        with self.assertRaisesRegex(AuthError, "12 and 128"):
+            self.store.consume_password_reset(token, "weak1")
+        self.assertTrue(self.store.consume_password_reset(token, "StrongReplacement789"))
+
+    def test_mfa_disable_requires_password_and_a_valid_one_time_factor(self):
+        secret = self.store.start_mfa_setup(self.user["id"], self.key)
+        codes = self.store.confirm_mfa_setup(
+            self.user["id"], self.totp_code(secret), self.key
+        )
+        session, _csrf = self.store.create_session(self.user["id"])
+        self.assertFalse(self.store.disable_mfa(
+            self.user["id"], "wrong-password-123", codes[0], self.key, session
+        ))
+        self.assertTrue(self.store.disable_mfa(
+            self.user["id"], "StrongPassword123", codes[0], self.key, session
+        ))
+        self.assertFalse(self.store.authenticate("mfa@example.com", "StrongPassword123")["mfa_enabled"])
+        self.assertIsNotNone(self.store.get_session(session))
+
+
+class SharedProxyIdentityTests(unittest.TestCase):
+    class Headers:
+        def __init__(self, values):
+            self.values = values
+
+        def get_all(self, name, default=None):
+            return self.values.get(name, default if default is not None else [])
+
+    def test_forwarded_client_address_is_trusted_only_from_configured_proxy_ip(self):
+        previous = os.environ.get("KODRIXA_TRUSTED_PROXY_CIDRS")
+        try:
+            os.environ["KODRIXA_TRUSTED_PROXY_CIDRS"] = "172.30.0.2/32"
+            trusted = object.__new__(server.Handler)
+            trusted.client_address = ("172.30.0.2", 1234)
+            trusted.headers = self.Headers({"X-Forwarded-For": ["198.51.100.77"]})
+            self.assertEqual(trusted._client_ip(), "198.51.100.77")
+
+            untrusted = object.__new__(server.Handler)
+            untrusted.client_address = ("198.51.100.20", 1234)
+            untrusted.headers = self.Headers({"X-Forwarded-For": ["203.0.113.99"]})
+            self.assertEqual(untrusted._client_ip(), "198.51.100.20")
+        finally:
+            if previous is None:
+                os.environ.pop("KODRIXA_TRUSTED_PROXY_CIDRS", None)
+            else:
+                os.environ["KODRIXA_TRUSTED_PROXY_CIDRS"] = previous
+
+
+
+class ProductionSecurityConfigurationTests(unittest.TestCase):
+    def test_trusted_proxy_cidrs_require_single_exact_addresses(self):
+        self.assertEqual(
+            [str(network) for network in server.parse_trusted_proxy_cidrs("172.30.0.2/32")],
+            ["172.30.0.2/32"],
+        )
+        for value in ("0.0.0.0/0", "172.30.0.0/24", "invalid"):
+            with self.subTest(value=value):
+                with self.assertRaises(RuntimeError):
+                    server.parse_trusted_proxy_cidrs(value)
+
+    def test_production_startup_fails_closed_when_required_configuration_is_missing(self):
+        required = (
+            "KODRIXA_REDIS_URL", "KODRIXA_REDIS_PASSWORD",
+            "KODRIXA_RATE_LIMIT_SECRET", "KODRIXA_MFA_ENCRYPTION_KEY",
+            "KODRIXA_PUBLIC_URL", "KODRIXA_SMTP_HOST",
+            "KODRIXA_SMTP_USER", "KODRIXA_SMTP_PASSWORD",
+            "KODRIXA_SMTP_FROM",
+        )
+        values = {"KODRIXA_ENV": "production"}
+        values.update({name: "" for name in required})
+        with patch.dict(os.environ, values, clear=False):
+            with self.assertRaisesRegex(RuntimeError, "Production configuration is missing"):
+                server.validate_runtime_config("127.0.0.1")
+
+    def test_configured_redis_failure_rejects_request_without_local_fallback(self):
+        previous = server.SHARED_RATE_LIMITER
+        server.SHARED_RATE_LIMITER = None
+        try:
+            instance = object.__new__(server.Handler)
+            instance.client_address = ("192.0.2.90", 1234)
+            with patch.dict(os.environ, {
+                "KODRIXA_REDIS_URL": "redis://:a" + "b" * 63 + "@redis:6379/0",
+                "KODRIXA_RATE_LIMIT_SECRET": "r" * 32,
+            }, clear=False):
+                with patch.object(server, "RedisRateLimiter", side_effect=RuntimeError("Redis down")):
+                    self.assertTrue(instance._rate_limited("test", limit=10, window=60))
+            with server.RATE_LOCK:
+                self.assertNotIn(("192.0.2.90", "test"), server.RATE_BUCKETS)
+        finally:
+            server.SHARED_RATE_LIMITER = previous
+
+
+class TotpPrimitiveTests(unittest.TestCase):
+    def make_code(self, secret, timestamp):
+        import base64
+        import hashlib
+        import hmac
+        padded = secret + ("=" * ((8 - len(secret) % 8) % 8))
+        key = base64.b32decode(padded, casefold=True)
+        counter = int(timestamp // 30)
+        digest = hmac.new(key, counter.to_bytes(8, "big"), hashlib.sha1).digest()
+        offset = digest[-1] & 15
+        binary = int.from_bytes(digest[offset:offset + 4], "big") & 0x7fffffff
+        return f"{binary % 1_000_000:06d}"
+
+    def test_totp_verification_accepts_time_window_and_rejects_replay_and_bad_codes(self):
+        from backend.security_features import new_totp_secret, verify_totp
+        secret = new_totp_secret()
+        timestamp = int(time.time())
+        code = self.make_code(secret, timestamp)
+        counter = verify_totp(secret, code, now=timestamp)
+        self.assertEqual(counter, timestamp // 30)
+        self.assertIsNone(verify_totp(secret, code, now=timestamp, minimum_counter=counter))
+        self.assertIsNone(verify_totp(secret, "12x456", now=timestamp))
+        self.assertIsNone(verify_totp(secret, "00000000", now=timestamp))
+
 
 if __name__ == "__main__":
     unittest.main()

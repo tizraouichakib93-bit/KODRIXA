@@ -440,3 +440,14 @@ svg{display:block;width:1em;height:1em;flex-shrink:0}
 .auth-dashboard .button-subtle{margin-top:4px}
 [hidden]{display:none!important}
 @media(max-width:560px){.auth-card{padding:22px 18px}.auth-shortcuts{flex-direction:column}.auth-shortcuts .button{width:100%}}
+
+
+/* Account security additions */
+.auth-link{display:inline-flex;margin-top:14px;padding:0;border:0;background:transparent;color:var(--violet);font:inherit;font-size:12px;font-weight:600;cursor:pointer}
+.auth-link:hover{text-decoration:underline}
+.security-panel{margin:26px 0 20px;padding:20px;border:1px solid var(--line);border-radius:14px;background:var(--bg-2)}
+.security-panel h3{font-family:var(--display);font-size:18px;margin-bottom:8px}
+.secret-code,.backup-codes{display:block;max-width:100%;overflow-wrap:anywhere;padding:12px;border:1px dashed var(--line-2);border-radius:10px;background:var(--surface);color:var(--ink);font-family:var(--mono);font-size:12px;line-height:1.8}
+.backup-codes{white-space:pre-wrap}
+.security-panel .auth-form{margin-top:16px}
+.security-panel .auth-form .button{margin-top:14px}

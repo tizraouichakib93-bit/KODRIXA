@@ -122,3 +122,19 @@ test("legacy SVG icon names and class tokens are restricted", () => {
   assert.ok(app.includes("const safeName = /^[a-z][a-z0-9-]{0,39}$/i.test(String(name || ''))"));
   assert.ok(app.includes("const safeClass = /^[a-z][a-z0-9 _-]{0,39}$/i.test(String(className || ''))"));
 });
+
+
+test("account page exposes MFA, recovery-code and password-reset controls", () => {
+  const html = fs.readFileSync(path.join(root, "docs", "account.html"), "utf8");
+  const account = fs.readFileSync(path.join(root, "docs", "js", "pages", "account.js"), "utf8");
+  for (const id of ["mfaChallengeForm", "mfaSetupStartForm", "mfaEnableForm",
+    "mfaDisableForm", "resetRequestForm", "resetConfirmForm", "mfaBackupCodes"]) {
+    assert.ok(html.includes('id="' + id + '"'), id + " should exist in account markup");
+  }
+  assert.ok(account.includes("password/reset/request"));
+  assert.ok(account.includes("password/reset/confirm"));
+  assert.ok(account.includes("login/mfa"));
+  assert.ok(account.includes("mfa/enable"));
+  assert.ok(account.includes("mfa/disable"));
+  assert.ok(account.includes("window.history.replaceState"), "reset token is removed from the address bar");
+});

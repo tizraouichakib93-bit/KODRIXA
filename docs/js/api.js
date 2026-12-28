@@ -51,28 +51,59 @@ window.KX = window.KX || {};
     sessionChecked = true;
     return currentUser;
   }
-  async function auth(action, payload) {
-    if (action === 'logout') await getSession();
+  async function ensureCsrf() {
     if (!csrfToken) {
-      const csrfRes = await fetch('api/auth/csrf', { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+      const csrfRes = await fetch('api/auth/csrf', {
+        headers: { Accept: 'application/json' }, credentials: 'same-origin'
+      });
       const csrfData = await readJson(csrfRes);
-      csrfToken = csrfData.csrf;
+      csrfToken = csrfData.csrf || null;
     }
-    const res = await fetch('api/auth/' + action, {
+    if (!csrfToken) throw new Error('Security token unavailable. Refresh the page and try again.');
+  }
+  async function postAccount(path, payload) {
+    await ensureCsrf();
+    const res = await fetch('api/auth/' + path, {
       method: 'POST',
       credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-Token': csrfToken },
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'X-CSRF-Token': csrfToken
+      },
       body: JSON.stringify(payload || {})
     });
-    const j = await readJson(res);
-    if (action === 'logout') {
+    return readJson(res);
+  }
+  async function auth(action, payload) {
+    if (action === 'logout') await getSession();
+    const j = await postAccount(action, payload);
+    if (action === 'logout' || action === 'password/reset/confirm') {
       currentUser = null;
       csrfToken = null;
+      sessionChecked = false;
+    } else if (j.mfa_required) {
+      currentUser = null;
+      // The pre-authentication CSRF token remains valid for the short MFA challenge.
+      sessionChecked = true;
     } else {
-      currentUser = j.user || null;
-      csrfToken = j.csrf || null;
+      currentUser = j.user || currentUser;
+      csrfToken = j.csrf || csrfToken;
+      sessionChecked = true;
     }
-    sessionChecked = true;
+    return j;
+  }
+  async function accountAction(action, payload) {
+    const j = await postAccount(action, payload);
+    if (j.user) currentUser = j.user;
+    if (action === 'mfa/enable' && currentUser) {
+      currentUser = Object.assign({}, currentUser, { mfa_enabled: true });
+    }
+    if (action === 'password/reset/confirm') {
+      currentUser = null;
+      csrfToken = null;
+      sessionChecked = false;
+    }
     return j;
   }
   async function call(op, payload) {
@@ -87,7 +118,7 @@ window.KX = window.KX || {};
     return readJson(res);
   }
   K.api = {
-    detect, isLive: () => mode === 'live', call, onMode, auth, getSession,
+    detect, isLive: () => mode === 'live', call, onMode, auth, accountAction, getSession,
     get user() { return currentUser; },
     get mode() { return mode; }
   };
