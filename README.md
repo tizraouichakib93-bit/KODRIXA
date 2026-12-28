@@ -118,6 +118,18 @@ The header switches to **AI connected** automatically. Live AI requests require 
 | `KODRIXA_COOKIE_SECURE` | production | unset for local HTTP | Set to `1` behind HTTPS so session and CSRF cookies include the `Secure` attribute. |
 | `KODRIXA_ALLOWED_HOSTS` | production | localhost / loopback | Comma-separated hostnames accepted by the API, for example `kodrixa.example.com`. Do not include a scheme or path. |
 
+## Optional live-AI compiler matrix for the 15 new languages
+
+The repository includes `tests/live_ai_language_smoke.py`. It asks the configured AI provider to generate the same small Fibonacci program in Dart, Scala, R, Lua, Perl, Bash, PowerShell, Elixir, Haskell, Julia, MATLAB-compatible syntax (GNU Octave), Objective-C, F#, VB.NET and Groovy, then invokes the corresponding compiler or interpreter and checks the exact output.
+
+Run it manually after installing those toolchains and configuring the backend environment:
+
+```bash
+KODRIXA_API_KEY="your-server-side-provider-key" python tests/live_ai_language_smoke.py
+```
+
+Never commit the key or place it in frontend code. The generated source runs only in temporary CI workspaces; the test process strips provider credentials from compiler/interpreter environments, uses a temporary home directory and disables persisted Git checkout credentials. The optional GitHub Actions job is deliberately opt-in: configure the repository secret `KODRIXA_API_KEY` and repository variable `RUN_LIVE_AI_LANGUAGE_MATRIX=true`, then use **Actions → Tests → Run workflow**. It reports missing toolchains as skips and fails when generated code does not compile/run or prints the wrong output. MATLAB is tested only against GNU Octave's MATLAB-compatible subset, not proprietary MATLAB itself.
+
 ## Requirements
 
 - **Backend:** Python **3.8+**, standard library only. `requirements.txt` is intentionally empty — there is nothing to `pip install`.
