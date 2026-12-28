@@ -64,7 +64,7 @@ For registration and sign-in, the browser first obtains a CSRF token, then submi
 
 ## 4. Language support model
 
-The registry contains 30 languages. The original 15 have local demo profiles for a limited subset of patterns. The additional 15 (Dart, Scala, R, Lua, Perl, Bash, PowerShell, Elixir, Haskell, Julia, MATLAB, Objective-C, F#, VB.NET and Groovy) are live-AI-only: the backend accepts them and supplies language-specific prompting, but the browser deliberately refuses to fabricate local generation or translation without a verified parser/emitter. They require an authenticated, configured backend. Demo-mode debugging/explanation for these languages is limited and is not represented as compiler validation.
+The registry and backend support exactly 15 language/tooling entries: C, C++, C#, Java, JavaScript, TypeScript, Go, Rust, Swift, Kotlin, PHP, Python, Ruby, SQL and HTML/CSS. The browser provides verified local demo patterns for a limited subset of common requests. An authenticated, configured Live AI backend can also process requests in these same 15 languages. No additional AI-only language IDs are registered or accepted by the backend.
 
 ## 5. Output-quality boundary
 
@@ -72,7 +72,7 @@ Model text is untrusted output. Each operation is normalized to the JSON shape e
 
 - Generation and translation require a non-empty program, except that translation may return an empty program only with an explicit limitation report.
 - Debugger issue line numbers must be within the submitted source.
-- All 30 registry entries have dedicated model guidance: C, C++, C#, Java, JavaScript, TypeScript, Go, Rust, Swift, Kotlin, PHP, Python, Ruby, SQL, HTML/CSS, Dart, Scala, R, Lua, Perl, Bash, PowerShell, Elixir, Haskell, Julia, MATLAB, Objective-C, F#, VB.NET and Groovy. Guidance covers language idioms, mutability, runtime conventions and relevant safety expectations.
+- All 15 supported registry entries have dedicated model guidance: C, C++, C#, Java, JavaScript, TypeScript, Go, Rust, Swift, Kotlin, PHP, Python, Ruby, SQL, HTML/CSS, Dart, Scala, R, Lua, Perl, Bash, PowerShell, Elixir, Haskell, Julia, MATLAB, Objective-C, F#, VB.NET and Groovy. Guidance covers language idioms, mutability, runtime conventions and relevant safety expectations.
 - Provider requests use a lower generation temperature and operation-specific output-token budgets; responses marked as truncated by the provider are rejected instead of being presented as complete programs.
 - Explainer output must account for every non-empty source line, use the corresponding 1-based line number, and quote that source line accurately.
 - Unexpected field types, incomplete explanations and oversized content are rejected rather than displayed as successful results.
@@ -99,7 +99,7 @@ These checks improve response integrity, but they do **not** prove that generate
 
 ## 8. Validation
 
-The GitHub Actions workflow checks every frontend JavaScript file with Node, runs frontend and generated-code tests, compiles backend Python modules, and runs the unit and HTTP-route test suite. Node verifies the 30-entry registry, the 15 local-demo boundaries, live-AI-only language registration, mutable-variable emission, and actual generated program behavior. It compiles and runs Fibonacci examples in C, C++, C#, Java, Go and Rust; runs JavaScript, Python, PHP and Ruby; and executes generated SQL in SQLite. The backend test suite covers all 30 language prompts, payload validation, model-output normalization, line accuracy, origin/host enforcement, registration, cookie/session behavior, CSRF rejection, password hashing and session limits. These tests validate representative programs, not every possible user prompt or every construct in all languages. An additional opt-in job, enabled only when repository variable `RUN_LIVE_AI_LANGUAGE_MATRIX=true` and secret `KODRIXA_API_KEY` are configured, asks the live provider to generate and compile/run one representative program for each of the 15 AI-only languages. It uses Dart, Scala, R, Lua, Perl, Bash, PowerShell, Elixir, GHC, Julia, GNU Octave, GNU Objective-C, .NET 10 F#/VB.NET and Groovy toolchains. Missing toolchains are reported as skipped; incorrect output or compiler/runtime errors fail the matrix. The model-generated source executes on an ephemeral CI runner with provider credentials stripped from its environment and checkout credentials disabled.
+The GitHub Actions workflow checks every frontend JavaScript file with Node, runs frontend and generated-code tests, compiles backend Python modules, and runs the unit and HTTP-route test suite. Node verifies the exact 15-entry registry, mutable-variable emission, and actual generated program behavior. It compiles and runs Fibonacci examples in C, C++, C#, Java, Go and Rust; runs JavaScript, Python, PHP and Ruby; and executes generated SQL in SQLite. The backend test suite covers all 15 supported language prompts, payload validation, model-output normalization, line accuracy, origin/host enforcement, registration, cookie/session behavior, CSRF rejection, password hashing and session limits. These tests validate representative programs, not every possible user prompt or every construct in all languages.
 
 
 ## 9. Additional hardening and performance controls
