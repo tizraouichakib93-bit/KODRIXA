@@ -1,5 +1,8 @@
 import importlib.util
 import pathlib
+import tempfile
+import os
+import sys
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -33,6 +36,23 @@ class LiveAICompilerMatrixTests(unittest.TestCase):
 
     def test_live_matrix_requires_an_explicit_provider_key(self):
         self.assertNotEqual(MODULE.main(), 0)
+
+    def test_generated_program_process_does_not_receive_provider_key(self):
+        old = os.environ.get("KODRIXA_API_KEY")
+        os.environ["KODRIXA_API_KEY"] = "do-not-forward-this-secret"
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                output = MODULE.run(
+                    [sys.executable, "-c", "import os; print(os.getenv('KODRIXA_API_KEY', 'absent'))"],
+                    cwd=pathlib.Path(directory),
+                )
+            self.assertEqual(output.strip(), "absent")
+            self.assertNotIn("do-not-forward-this-secret", output)
+        finally:
+            if old is None:
+                os.environ.pop("KODRIXA_API_KEY", None)
+            else:
+                os.environ["KODRIXA_API_KEY"] = old
 
 
 if __name__ == "__main__":
