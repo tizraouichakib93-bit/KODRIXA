@@ -262,6 +262,14 @@ window.KX = window.KX || {};
   }
 
   function run(desc, lang) {
+    // The local IR emitter is intentionally limited to verified profiles.
+    // New languages are available through authenticated live AI only.
+    if (!K.synth.P[lang] && lang !== 'sql' && lang !== 'html') return {
+      supported: false,
+      code: '',
+      notes: ['' + K.languages.get(lang).name + ' requires the live AI backend; no local generator is advertised for this language yet.'],
+      task: null
+    };
     const p = extract(desc);
     let stmts = null, label = null, scaffold = false;
     if (lang === 'sql') { const b = sqlBuild(desc, p); stmts = b.stmts; label = b.label; }
