@@ -594,6 +594,10 @@ class AuthenticationRouteIntegrationTests(unittest.TestCase):
         values = {name.lower(): value for name, value in headers}
         self.assertIn("default-src 'self'", values["content-security-policy"])
         self.assertIn("frame-ancestors 'none'", values["content-security-policy"])
+        self.assertEqual(values["x-content-type-options"], "nosniff")
+        self.assertEqual(values["x-frame-options"], "DENY")
+        self.assertEqual(values["referrer-policy"], "strict-origin-when-cross-origin")
+        self.assertEqual(values["permissions-policy"], "camera=(), microphone=(), geolocation=()")
         self.assertEqual(values["cross-origin-opener-policy"], "same-origin")
         self.assertEqual(values["cross-origin-resource-policy"], "same-origin")
         self.assertNotIn("strict-transport-security", values)
@@ -668,6 +672,8 @@ class AuthenticationRouteIntegrationTests(unittest.TestCase):
                 content = page.read_text(encoding="utf-8")
                 self.assertIn('http-equiv="Content-Security-Policy"', content)
                 self.assertIn("script-src &#39;self&#39;", content)
+                self.assertIn("upgrade-insecure-requests", content)
+                self.assertIn('<meta name="referrer" content="strict-origin-when-cross-origin">', content)
 
 
 class AuthenticationStoreTests(unittest.TestCase):
