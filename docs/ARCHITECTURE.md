@@ -1,6 +1,6 @@
 # KODRIXA Architecture and Security
 
-This document describes the current implementation on the `security-and-quality-upgrade` branch. It is a modular-monolith architecture: the browser application and Python API are separate layers, while authentication and AI-provider responsibilities are isolated in backend modules. It intentionally avoids introducing a database server, framework, or build system for this student-project release.
+This document describes the current implementation on `main` and the deployment boundaries that remain before public production use. It is a modular-monolith architecture: the browser application and Python API are separate layers, while authentication and AI-provider responsibilities are isolated in backend modules. It intentionally avoids introducing a database server, framework, or build system for this student-project release.
 
 ## 1. Component map
 
@@ -92,3 +92,47 @@ These checks improve response integrity, but they do **not** prove that generate
 ## 8. Validation
 
 The GitHub Actions workflow checks every frontend JavaScript file with Node, runs frontend and generated-code tests, compiles backend Python modules, and runs the unit and HTTP-route test suite. Node verifies the 30-entry registry, the 15 local-demo boundaries, live-AI-only language registration, mutable-variable emission, and actual generated program behavior. It compiles and runs Fibonacci examples in C, C++, C#, Java, Go and Rust; runs JavaScript, Python, PHP and Ruby; and executes generated SQL in SQLite. The backend test suite covers all 30 language prompts, payload validation, model-output normalization, line accuracy, origin/host enforcement, registration, cookie/session behavior, CSRF rejection, password hashing and session limits. These tests validate representative programs, not every possible user prompt or every construct in all languages. An additional opt-in job, enabled only when repository variable `RUN_LIVE_AI_LANGUAGE_MATRIX=true` and secret `KODRIXA_API_KEY` are configured, asks the live provider to generate and compile/run one representative program for each of the 15 AI-only languages. It uses Dart, Scala, R, Lua, Perl, Bash, PowerShell, Elixir, GHC, Julia, GNU Octave, GNU Objective-C, .NET 10 F#/VB.NET and Groovy toolchains. Missing toolchains are reported as skipped; incorrect output or compiler/runtime errors fail the matrix. The model-generated source executes on an ephemeral CI runner with provider credentials stripped from its environment and checkout credentials disabled.
+
+
+## 9. Additional hardening and performance controls
+
+The HTTP entry point now uses a bounded threaded server rather than allowing an unlimited number of request threads. It caps active request handlers at 64, uses a finite accept backlog, and applies a socket read timeout so slow or abandoned clients cannot hold a worker indefinitely. When saturated, new connections receive a short 503 response and a retry hint. This is a defensive ceiling for the small built-in server, not a replacement for a production reverse proxy or application server.
+
+Authentication endpoints accept only their documented fields: registration and login accept email/password, while logout accepts an empty object. AI operations have an additional per-account in-memory quota (20 requests per minute) on top of the per-IP limiter. Both controls are process-local; a multi-worker deployment must enforce shared limits at the gateway or in a shared data store.
+
+Static HTML is revalidated rather than held stale, while CSS, JavaScript, fonts and image assets receive a one-hour browser cache policy. API responses remain non-cacheable. This improves repeat navigation without risking long-lived stale application shells.
+
+## 10. Target production architecture
+
+The current Python `http.server` implementation remains a development/reference server. The recommended production topology is:
+
+1. CDN/static hosting for the browser bundle, with immutable content-hashed assets and strict response headers.
+2. A maintained reverse proxy/API gateway terminating TLS, enforcing request/header/body/connection timeouts, distributed IP and account quotas, request IDs, and access-log redaction.
+3. A production WSGI/ASGI application server with a bounded worker pool; do not expose the standard-library development listener directly to the internet.
+4. Explicit service boundaries for identity, AI-provider orchestration, and project storage. Keep the current modular-monolith deployment until there is a measured need to split services.
+5. Private managed relational storage with migrations, encrypted backups, retention rules and tested restore procedures. Keep session and account data outside the static deployment.
+6. A secret manager for provider credentials, key rotation, environment separation, and a documented incident-response process.
+
+Do not introduce microservices, Redis, or a heavier framework solely for fashion. Add them only when deployment scale, shared quotas, background jobs or measured bottlenecks justify their operational cost.
+
+## 11. Performance measurement plan
+
+Before claiming an optimization, record a baseline and compare it after the change:
+
+- Frontend: Lighthouse/Web Vitals (LCP, INP, CLS), transfer size, cache hit ratio, and long tasks on a representative mobile device.
+- API: p50/p95/p99 latency by route, queue saturation, 429/503 rates, provider latency, timeout rate and response size.
+- SQLite: query plans for session lookups, database/WAL growth, write contention and backup/restore duration.
+- AI provider: time-to-first-byte where supported, token usage, per-account cost, bounded retries with jitter, and explicit cancellation/timeout behavior.
+
+The repository currently has functional tests, but no browser-level performance budget or production load-test environment. Those are prerequisites for defensible performance claims.
+
+## 12. Security items still required before public launch
+
+- Email verification and secure password reset with single-use, expiring tokens.
+- MFA (prefer WebAuthn/passkeys; TOTP can be a compatible fallback) and recovery-code handling.
+- Session inventory/revocation UI, reauthentication for sensitive actions, and password-change session invalidation.
+- Shared rate limiting and abuse monitoring at the gateway; bot protection where justified.
+- Dependency and source scanning, secret scanning, alert routing, backup restoration drills and a documented incident response plan.
+- A production application server, TLS termination, private persistent database, and environment-specific configuration validation.
+
+These are intentionally listed as outstanding work, not features that the current repository already provides.
