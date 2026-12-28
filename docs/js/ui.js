@@ -11,7 +11,8 @@ window.KX = window.KX || {};
     ['translator', 'translator.html', 'Code Translator'],
     ['debugger', 'debugger.html', 'Code Debugger'],
     ['explainer', 'explainer.html', 'Code Explainer'],
-    ['hardware', 'hardware.html', 'Hardware Projects']
+    ['hardware', 'hardware.html', 'Hardware Projects'],
+    ['account', 'account.html', 'Account']
   ];
   const ICON = {
     logo: '<svg viewBox="0 0 32 32" fill="currentColor"><path d="M6 5h6v10L23 5h8L19 17l12 10h-9L12 18v9H6z"/></svg>',
