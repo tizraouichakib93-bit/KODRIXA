@@ -105,6 +105,7 @@ The header switches to **AI connected** automatically. Live AI requests require 
 | `KODRIXA_PORT` | no | `8000` | Port. |
 | `KODRIXA_DB_PATH` | no | `backend/kodrixa.sqlite3` | Private persistent SQLite database path. Keep it outside the public web root and back it up securely. |
 | `KODRIXA_COOKIE_SECURE` | production | unset for local HTTP | Set to `1` behind HTTPS so session and CSRF cookies include the `Secure` attribute. |
+| `KODRIXA_ALLOWED_HOSTS` | production | localhost / loopback | Comma-separated hostnames accepted by the API, for example `kodrixa.example.com`. Do not include a scheme or path. |
 
 ## Requirements
 
@@ -120,14 +121,17 @@ The header switches to **AI connected** automatically. Live AI requests require 
 
 - The provider key lives exclusively in server environment variables and is never returned to the browser.
 - The browser talks only to the same-origin `/api/*` proxy. Browser requests with a mismatched Origin are rejected.
-- The proxy accepts JSON requests only, validates required fields and supported language IDs, caps operation inputs, caps request bodies at 1 MB, and applies a per-IP in-memory rate limit (12 requests per 60 seconds; bounded bucket storage).
+- The proxy accepts JSON requests only, validates required fields and supported language IDs, caps operation inputs and request bodies at 1 MB, and applies a thread-safe per-IP in-memory rate limit (12 requests per 60 seconds; bounded bucket storage).
+- State-changing API requests must include an exact same-origin `Origin` header and use a hostname listed in `KODRIXA_ALLOWED_HOSTS`. Requests without `Origin` are rejected. Non-browser clients must send the expected `Origin` header explicitly.
+- Provider redirects are disabled so the server-side bearer key is not forwarded to another URL. Provider responses and normalized model output have hard size limits, and every operation's response shape is validated before it is sent to the browser.
 - Provider endpoints must use HTTPS; plain HTTP is accepted only for localhost development.
 - Responses include baseline browser security headers (nosniff, frame denial, referrer policy and restricted permissions).
-- Accounts use scrypt password hashing with per-user random salts, generic login errors, server-side SQLite sessions, hashed session tokens, seven-day expiry, HttpOnly/SameSite cookies, and CSRF tokens on state-changing requests.
+- Accounts use scrypt password hashing with per-user random salts, generic login errors, server-side SQLite sessions, hashed session tokens, seven-day expiry, HttpOnly/SameSite cookies, CSRF tokens on state-changing requests, and a limit of ten active sessions per account.
+- SQLite uses WAL journaling, a bounded busy timeout and indexes for session cleanup and lookup.
 - AI API operations require a valid session and session-bound CSRF token. Sign-up and login are also protected by a double-submit CSRF token. The database is stored outside the served `docs/` directory.
 - The static server refuses to serve `.py`, `.env`, `.key`, `.pem` and dotfiles; directory listing is disabled.
 
-**Production note:** the built-in Python server is a learning/development server, not a complete production deployment. Put it behind a maintained HTTPS reverse proxy, add a shared/distributed rate limiter and monitoring, configure strict trusted-host/provider allowlists, and add distributed/per-account rate limits, email verification, password reset, account recovery, monitoring and per-account quotas before offering public accounts or paid plans. Origin checks and IP rate limits are defense-in-depth, not user authentication.
+**Production note:** the built-in Python server is a learning/development server, not a complete production deployment. Put it behind a maintained HTTPS reverse proxy, set `KODRIXA_COOKIE_SECURE=1` and `KODRIXA_ALLOWED_HOSTS` for the public hostname, add a shared/distributed rate limiter and monitoring, configure a trusted provider-host allowlist, and add email verification, password reset, account recovery and per-account quotas before offering public accounts or paid plans. The in-memory IP limiter is defense-in-depth; behind a reverse proxy, enforce client-aware limits at the proxy rather than blindly trusting `X-Forwarded-For`.
 
 ## Accounts and sessions
 
