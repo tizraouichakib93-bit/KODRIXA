@@ -34,6 +34,8 @@ jobs:
   live-ai-language-matrix:
     name: Optional live-AI compiler matrix (15 new languages)
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -57,7 +59,7 @@ jobs:
       - uses: actions/setup-dotnet@v4
         if: steps.live-ai-secret.outputs.enabled == 'true'
         with:
-          dotnet-version: "8.0.x"
+          dotnet-version: "10.0.x"
       - uses: actions/setup-java@v4
         if: steps.live-ai-secret.outputs.enabled == 'true'
         with:
@@ -84,6 +86,4 @@ jobs:
         if: steps.live-ai-secret.outputs.enabled == 'true'
         env:
           KODRIXA_API_KEY: ${{ secrets.KODRIXA_API_KEY }}
-          KODRIXA_API_BASE: ${{ vars.KODRIXA_API_BASE }}
-          KODRIXA_MODEL: ${{ vars.KODRIXA_MODEL }}
         run: python tests/live_ai_language_smoke.py
