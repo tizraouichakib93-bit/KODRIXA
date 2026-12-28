@@ -409,6 +409,9 @@ class AuthenticationRouteIntegrationTests(unittest.TestCase):
         session_cookie = next(v for n, v in headers if n.lower() == "set-cookie" and v.startswith("kx_session="))
         self.assertIn("HttpOnly", session_cookie)
         self.assertIn("SameSite=Strict", session_cookie)
+        csrf_cookie = next(v for n, v in headers if n.lower() == "set-cookie" and v.startswith("kx_csrf="))
+        self.assertIn("HttpOnly", csrf_cookie)
+        self.assertIn("SameSite=Strict", csrf_cookie)
         request_headers = {
             "Origin": self.origin,
             "Cookie": "kx_session=%s; kx_csrf=%s" % (cookies["kx_session"], cookies["kx_csrf"]),
