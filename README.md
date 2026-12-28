@@ -16,6 +16,15 @@ Every result lands in a syntax-highlighted, fully editable editor with copy and 
 
 **Live demo:** https://tizraouichakib93-bit.github.io/KODRIXA/
 
+## 30-language support
+
+The registry includes 30 language/tooling entries, split into two honest tiers:
+
+- **Local demo profiles (15):** C, C++, C#, Java, JavaScript, TypeScript, Go, Rust, Swift, Kotlin, PHP, Python, Ruby, SQL and HTML/CSS. The browser engine supports a limited set of patterns for these entries; it is not a general-purpose compiler.
+- **Live-AI-only additions (15):** Dart, Scala, R, Lua, Perl, Bash, PowerShell, Elixir, Haskell, Julia, MATLAB, Objective-C, F#, VB.NET and Groovy. These are accepted by the backend and receive language-specific AI instructions. They require a configured Python backend and a signed-in account; local demo mode deliberately refuses to invent code or translations for them.
+
+SQL is a query language and HTML/CSS is a markup/style technology; they are included as coding technologies in the product registry. Generated or translated code is **not** compiled or executed by the web server. Users must verify results with the target language's compiler/runtime.
+
 ## Two honest modes
 
 - **Demo mode (default):** a bundled engine runs entirely in your browser — no network, no keys, no pretending. Local generation is available only for the 15 languages with a verified local emitter and a limited set of recognized patterns. The additional 15 languages are clearly marked as live-AI-only; generation, translation and explanation are not faked in demo mode. Requests outside the supported subset are rejected clearly rather than returning a misleading starter.
