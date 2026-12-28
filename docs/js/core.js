@@ -5,6 +5,13 @@ window.KX = window.KX || {};
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // Allow only a narrow set of values when curated data is rendered as HTML/CSS.
+  const safeCssColor = (value) => {
+    const color = String(value == null ? '' : value).trim();
+    return /^#[0-9a-f]{6}$/i.test(color) ? color : '#64748b';
+  };
+  const safeStrongMarkup = (value) => escapeHtml(value).replace(/&lt;(\\/?)strong&gt;/gi, '<$1strong>');
+  const safeQuantity = (value) => Number.isSafeInteger(value) && value >= 0 && value <= 9999 ? String(value) : '—';
   const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms == null ? 120 : ms); }; };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const uid = () => Math.random().toString(36).slice(2, 9);
@@ -65,5 +72,5 @@ window.KX = window.KX || {};
     el.textContent = '';
     setTimeout(() => { el.textContent = msg; }, 30);
   }
-  K.core = { $, $$, escapeHtml, debounce, sleep, uid, toast, copyText, downloadText, store, announce };
+  K.core = { $, $, escapeHtml, safeCssColor, safeStrongMarkup, safeQuantity, debounce, sleep, uid, toast, copyText, downloadText, store, announce };
 })(window.KX);
