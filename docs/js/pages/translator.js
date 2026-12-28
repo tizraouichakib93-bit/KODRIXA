@@ -93,6 +93,7 @@
       } else {
         r = K.translate.translate(source, from, to);
       }
+      r.note = [r.note, 'KODRIXA has not compiled or executed this translated code; verify it with the target language toolchain.'].filter(Boolean).join(' ');
       if (!r.supported || !r.code) {
         const live = K.api.isLive();
         paintNotes(
