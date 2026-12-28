@@ -166,9 +166,13 @@ class PayloadValidationTests(unittest.TestCase):
 
 
 class LanguagePromptTests(unittest.TestCase):
-    def test_exactly_fifteen_languages_are_allowlisted(self):
-        self.assertEqual(len(server.SUPPORTED_LANGUAGES), 15)
-        self.assertEqual(len(server.LANGUAGE_GUIDANCE), 15)
+    def test_exactly_the_original_fifteen_languages_are_allowlisted(self):
+        expected = {
+            "c", "cpp", "csharp", "java", "javascript", "typescript", "go",
+            "rust", "swift", "kotlin", "php", "python", "ruby", "sql", "html",
+        }
+        self.assertEqual(server.SUPPORTED_LANGUAGES, expected)
+        self.assertEqual(set(server.LANGUAGE_GUIDANCE), expected)
 
     def test_all_supported_languages_have_specific_guidance(self):
         self.assertEqual(set(server.SUPPORTED_LANGUAGES), set(server.LANGUAGE_GUIDANCE))
