@@ -40,6 +40,63 @@ class PayloadValidationTests(unittest.TestCase):
 
 
 
+
+class ProviderOutputValidationTests(unittest.TestCase):
+    def test_generation_output_is_normalized(self):
+        self.assertEqual(
+            server.normalize("generate", {"code": "count = 1"}),
+            {"code": "count = 1", "notes": []},
+        )
+
+    def test_empty_generated_code_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "empty code"):
+            server.normalize("generate", {"code": "  "})
+
+    def test_notes_must_be_a_bounded_list(self):
+        with self.assertRaisesRegex(ValueError, "invalid notes"):
+            server.normalize("generate", {"code": "print('ok')", "notes": "not a list"})
+
+    def test_oversized_provider_code_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "oversized code"):
+            server.normalize("generate", {"code": "x" * 100001})
+
+    def test_debug_issue_shape_and_line_are_validated(self):
+        with self.assertRaisesRegex(ValueError, "invalid issue"):
+            server.normalize("debug", {"issues": ["bad issue"], "fixedCode": "print(1)"})
+
+
+class OriginSecurityTests(unittest.TestCase):
+    def setUp(self):
+        self.previous = os.environ.get("KODRIXA_ALLOWED_HOSTS")
+        os.environ["KODRIXA_ALLOWED_HOSTS"] = "127.0.0.1,localhost"
+
+    def tearDown(self):
+        if self.previous is None:
+            os.environ.pop("KODRIXA_ALLOWED_HOSTS", None)
+        else:
+            os.environ["KODRIXA_ALLOWED_HOSTS"] = self.previous
+
+    @staticmethod
+    def check(origin, host):
+        handler = object.__new__(server.Handler)
+        handler.headers = {"Host": host}
+        if origin is not None:
+            handler.headers["Origin"] = origin
+        return handler._same_origin()
+
+    def test_matching_trusted_origin_is_accepted(self):
+        self.assertTrue(self.check("http://127.0.0.1:8000", "127.0.0.1:8000"))
+
+    def test_missing_origin_is_rejected(self):
+        self.assertFalse(self.check(None, "127.0.0.1:8000"))
+
+    def test_cross_origin_is_rejected(self):
+        self.assertFalse(self.check("https://attacker.example", "127.0.0.1:8000"))
+
+    def test_untrusted_host_is_rejected_even_when_origin_matches(self):
+        self.assertFalse(self.check("https://attacker.example", "attacker.example"))
+
+
 from backend.auth import AuthError, AuthStore
 
 
@@ -78,6 +135,16 @@ class AuthenticationStoreTests(unittest.TestCase):
         self.assertNotEqual(stored, token)
         self.store.delete_session(token)
         self.assertIsNone(self.store.get_session(token))
+
+    def test_active_sessions_are_bounded_per_user(self):
+        user = self.store.register("sessions@example.com", "securePass123")
+        for _ in range(11):
+            self.store.create_session(user["id"])
+        with self.store._db() as db:
+            count = db.execute(
+                "SELECT COUNT(*) AS count FROM sessions WHERE user_id=?", (user["id"],)
+            ).fetchone()["count"]
+        self.assertEqual(count, 10)
 
 
 if __name__ == "__main__":
