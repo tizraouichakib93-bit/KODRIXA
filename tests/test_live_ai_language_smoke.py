@@ -35,7 +35,12 @@ class LiveAICompilerMatrixTests(unittest.TestCase):
         self.assertEqual(MODULE.output_numbers("value 0, value 1, value 2"), [])
 
     def test_live_matrix_requires_an_explicit_provider_key(self):
-        self.assertNotEqual(MODULE.main(), 0)
+        previous = os.environ.pop("KODRIXA_API_KEY", None)
+        try:
+            self.assertEqual(MODULE.main(), 2)
+        finally:
+            if previous is not None:
+                os.environ["KODRIXA_API_KEY"] = previous
 
     def test_generated_program_process_does_not_receive_provider_key(self):
         old = os.environ.get("KODRIXA_API_KEY")
