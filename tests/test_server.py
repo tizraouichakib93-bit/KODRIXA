@@ -319,7 +319,11 @@ class AuthenticationRouteIntegrationTests(unittest.TestCase):
         raw = response.read()
         response_headers = response.getheaders()
         connection.close()
-        data = json.loads(raw.decode("utf-8")) if raw else {}
+        content_type = response.getheader("Content-Type", "")
+        if raw and "application/json" in content_type.lower():
+            data = json.loads(raw.decode("utf-8"))
+        else:
+            data = raw.decode("utf-8", errors="replace") if raw else {}
         return response.status, data, response_headers
 
     @staticmethod
