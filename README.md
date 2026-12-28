@@ -2,7 +2,7 @@
 
 **Your next idea. Already in code.**
 
-KODRIXA is a bright, multi-page web platform of five focused code tools covering **30 programming languages** (C front and center ★):
+KODRIXA is a bright, multi-page web platform of five focused code tools covering **15 programming languages** (C front and center ★):
 
 | Tool | What it does |
 |---|---|
@@ -16,18 +16,15 @@ Every result lands in a syntax-highlighted, fully editable editor with copy and 
 
 **Live demo:** https://tizraouichakib93-bit.github.io/KODRIXA/
 
-## 30-language support
+## 15-language support
 
-The registry includes 30 language/tooling entries, split into two honest tiers:
-
-- **Local demo profiles (15):** C, C++, C#, Java, JavaScript, TypeScript, Go, Rust, Swift, Kotlin, PHP, Python, Ruby, SQL and HTML/CSS. The browser engine supports a limited set of patterns for these entries; it is not a general-purpose compiler.
-- **Live-AI-only additions (15):** Dart, Scala, R, Lua, Perl, Bash, PowerShell, Elixir, Haskell, Julia, MATLAB, Objective-C, F#, VB.NET and Groovy. These are accepted by the backend and receive language-specific AI instructions. They require a configured Python backend and a signed-in account; local demo mode deliberately refuses to invent code or translations for them.
+The registry and backend support exactly these 15 language/tooling entries: C, C++, C#, Java, JavaScript, TypeScript, Go, Rust, Swift, Kotlin, PHP, Python, Ruby, SQL and HTML/CSS. C is featured first. The browser engine provides verified local patterns for common requests; the configured Live AI backend can also work with these same 15 languages.
 
 SQL is a query language and HTML/CSS is a markup/style technology; they are included as coding technologies in the product registry. Generated or translated code is **not** compiled or executed by the web server. Users must verify results with the target language's compiler/runtime.
 
 ## Two honest modes
 
-- **Demo mode (default):** a bundled engine runs entirely in your browser — no network, no keys, no pretending. Local generation is available only for the 15 languages with a verified local emitter and a limited set of recognized patterns. The additional 15 languages are clearly marked as live-AI-only; generation, translation and explanation are not faked in demo mode. Requests outside the supported subset are rejected clearly rather than returning a misleading starter.
+- **Demo mode (default):** a bundled engine runs entirely in your browser — no network, no keys, no pretending. Local generation supports a limited set of recognized patterns across the 15 supported languages; it is not a general-purpose compiler. Requests outside that subset are rejected clearly rather than returning a misleading starter. Requests outside the supported subset are rejected clearly rather than returning a misleading starter.
 - **Live AI mode:** run the Python backend with a provider key and the same interface switches to real AI generation, translation, debugging and explanation. The key stays server-side and never reaches frontend JavaScript. The header pill always tells you which engine answered.
 
 ## Repository structure
@@ -46,7 +43,7 @@ KODRIXA/
 │   ├── js/                # Vanilla JS modules under the window.KX namespace
 │   │   ├── core.js        # DOM, toast, clipboard, download, a11y helpers
 │   │   ├── ui.js          # Header/footer chrome, mode badge, state helpers
-│   │   ├── languages.js   # 30-language registry + capability matrix
+│   │   ├── languages.js   # 15-language registry + capability matrix
 │   │   ├── generate.js    # Intent detection + parameter extraction → IR
 │   │   ├── synth.js       # IR → real source code, per-language emitters
 │   │   ├── editor.js      # Editable editor (textarea over highlighted pre)
@@ -118,18 +115,6 @@ The header switches to **AI connected** automatically. Live AI requests require 
 | `KODRIXA_COOKIE_SECURE` | production | unset for local HTTP | Set to `1` behind HTTPS so session and CSRF cookies include the `Secure` attribute. |
 | `KODRIXA_ALLOWED_HOSTS` | production | localhost / loopback | Comma-separated hostnames accepted by the API, for example `kodrixa.example.com`. Do not include a scheme or path. |
 
-## Optional live-AI compiler matrix for the 15 new languages
-
-The repository includes `tests/live_ai_language_smoke.py`. It asks the configured AI provider to generate the same small Fibonacci program in Dart, Scala, R, Lua, Perl, Bash, PowerShell, Elixir, Haskell, Julia, MATLAB-compatible syntax (GNU Octave), Objective-C, F#, VB.NET and Groovy, then invokes the corresponding compiler or interpreter and checks the exact output.
-
-Run it manually after installing those toolchains and configuring the backend environment:
-
-```bash
-KODRIXA_API_KEY="your-server-side-provider-key" python tests/live_ai_language_smoke.py
-```
-
-Never commit the key or place it in frontend code. The generated source runs only in temporary CI workspaces; the test process strips provider credentials from compiler/interpreter environments, uses a temporary home directory and disables persisted Git checkout credentials. The optional GitHub Actions job is deliberately opt-in: configure the repository secret `KODRIXA_API_KEY` and repository variable `RUN_LIVE_AI_LANGUAGE_MATRIX=true`, then use **Actions → Tests → Run workflow**. It reports missing toolchains as skips and fails when generated code does not compile/run or prints the wrong output. MATLAB is tested only against GNU Octave's MATLAB-compatible subset, not proprietary MATLAB itself.
-
 ## Requirements
 
 - **Backend:** Python **3.8+**, standard library only. `requirements.txt` is intentionally empty — there is nothing to `pip install`.
@@ -162,4 +147,4 @@ Open `account.html` to create an account or sign in. Passwords must be 12–128 
 
 ## Code generation quality
 
-The live generation prompt now includes explicit quality requirements: implement the requested behavior rather than a generic demo, use meaningful names, prefer mutable variables for changing/input values, reserve constants for genuinely immutable configuration, validate input, handle edge cases, include imports and entry points, and avoid placeholders. The backend adds separate language-specific instructions for all 30 registered languages (including Rust ownership, Kotlin null safety, SQL parameterization and HTML accessibility), uses operation-specific output budgets, and rejects provider-truncated responses. Translation prompts preserve mutability semantics. In demo mode, unrecognized free-form requests are rejected honestly instead of being presented as complete programs. The model can still make mistakes; generated code must be reviewed and compiled/tested before use. The 30-language registry contains 15 local-demo profiles and 15 additional live-AI-only languages; the latter require the authenticated Python backend. The backend also bounds model output, validates debugger line ranges, and rejects incomplete or mismatched line-by-line explanations. These checks improve response integrity but do not replace compilation and language-specific tests. CI also checks frontend JavaScript syntax and exercises the local generator across its 15 verified local profiles and explicitly verifies that the 15 additional AI-only languages are rejected in demo mode, including an executed JavaScript Fibonacci sample. This does not yet mean every generated C/C++/Java/Rust/etc. program is compiled.
+The live generation prompt now includes explicit quality requirements: implement the requested behavior rather than a generic demo, use meaningful names, prefer mutable variables for changing/input values, reserve constants for genuinely immutable configuration, validate input, handle edge cases, include imports and entry points, and avoid placeholders. The backend adds separate language-specific instructions for all 15 registered languages (including Rust ownership, Kotlin null safety, SQL parameterization and HTML accessibility), uses operation-specific output budgets, and rejects provider-truncated responses. Translation prompts preserve mutability semantics. In demo mode, unrecognized free-form requests are rejected honestly instead of being presented as complete programs. The model can still make mistakes; generated code must be reviewed and compiled/tested before use. The registry and backend accept exactly the same 15 supported language IDs; Live AI uses the existing authenticated Python backend. The backend also bounds model output, validates debugger line ranges, and rejects incomplete or mismatched line-by-line explanations. These checks improve response integrity but do not replace compilation and language-specific tests. CI also checks frontend JavaScript syntax, verifies that the registry and backend accept exactly these 15 languages, and exercises representative generated programs, including an executed JavaScript Fibonacci sample. This does not yet mean every generated C/C++/Java/Rust/etc. program is compiled.
