@@ -62,6 +62,27 @@ class PayloadValidationTests(unittest.TestCase):
             server.validate_auth_payload("/api/auth/logout", {"force": True})
         server.validate_auth_payload("/api/auth/logout", {})
 
+    def test_strict_request_json_rejects_duplicate_object_keys(self):
+        with self.assertRaisesRegex(ValueError, "Duplicate JSON object field"):
+            server.parse_request_json(b'{"email":"first@example.com","email":"second@example.com"}')
+
+    def test_strict_request_json_rejects_non_standard_numbers(self):
+        for raw in (b'{"value":NaN}', b'{"value":Infinity}', b'{"value":-Infinity}'):
+            with self.subTest(raw=raw):
+                with self.assertRaisesRegex(ValueError, "Non-standard JSON constant"):
+                    server.parse_request_json(raw)
+
+    def test_strict_request_json_rejects_excessive_nesting(self):
+        raw = b"[" * 1200 + b"0" + b"]" * 1200
+        with self.assertRaisesRegex(ValueError, "nested too deeply"):
+            server.parse_request_json(raw)
+
+    def test_strict_request_json_accepts_ordinary_json_objects(self):
+        self.assertEqual(
+            server.parse_request_json(b'{"email":"user@example.com","active":true}'),
+            {"email": "user@example.com", "active": True},
+        )
+
     def test_bounded_http_server_declares_concurrency_and_backlog_limits(self):
         self.assertEqual(server.BoundedThreadingHTTPServer.request_queue_size, 64)
         self.assertEqual(server.MAX_CONCURRENT_REQUESTS, 64)
@@ -244,11 +265,25 @@ class OriginSecurityTests(unittest.TestCase):
             os.environ["KODRIXA_ALLOWED_HOSTS"] = self.previous
 
     @staticmethod
-    def check(origin, host):
+    def check(origin, host, origins=None, hosts=None):
+        class Headers:
+            def __init__(self, values):
+                self.values = values
+
+            def get_all(self, name, default=None):
+                return self.values.get(name, default if default is not None else [])
+
+            def get(self, name, default=None):
+                values = self.values.get(name, [])
+                return values[0] if values else default
+
+        values = {"Host": hosts if hosts is not None else [host]}
+        if origins is not None:
+            values["Origin"] = origins
+        elif origin is not None:
+            values["Origin"] = [origin]
         handler = object.__new__(server.Handler)
-        handler.headers = {"Host": host}
-        if origin is not None:
-            handler.headers["Origin"] = origin
+        handler.headers = Headers(values)
         return handler._same_origin()
 
     def test_matching_trusted_origin_is_accepted(self):
@@ -262,6 +297,23 @@ class OriginSecurityTests(unittest.TestCase):
 
     def test_untrusted_host_is_rejected_even_when_origin_matches(self):
         self.assertFalse(self.check("https://attacker.example", "attacker.example"))
+
+    def test_duplicate_origin_header_is_rejected(self):
+        self.assertFalse(self.check(
+            "http://127.0.0.1:8000",
+            "127.0.0.1:8000",
+            origins=["http://127.0.0.1:8000", "http://127.0.0.1:8000"],
+        ))
+
+    def test_duplicate_host_header_is_rejected(self):
+        self.assertFalse(self.check(
+            "http://127.0.0.1:8000",
+            "127.0.0.1:8000",
+            hosts=["127.0.0.1:8000", "127.0.0.1:8000"],
+        ))
+
+    def test_malformed_origin_port_is_rejected(self):
+        self.assertFalse(self.check("http://127.0.0.1:invalid", "127.0.0.1:invalid"))
 
 
 from backend.auth import AuthError, AuthStore
