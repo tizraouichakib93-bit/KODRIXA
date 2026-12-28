@@ -10,6 +10,7 @@ import re
 import secrets
 import sqlite3
 import time
+from contextlib import contextmanager
 
 SCRYPT_N = 1 << 14
 SCRYPT_R = 8
@@ -26,8 +27,8 @@ class AuthStore:
     def __init__(self, path):
         self.path = path
         parent = os.path.dirname(os.path.abspath(path))
-        os.makedirs(parent, exist_ok=True)
-        with self._connect() as db:
+        os.makedirs(parent, mode=0o700, exist_ok=True)
+        with self._db() as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS users (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -45,12 +46,28 @@ class AuthStore:
                 );
                 CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
             """)
+        try:
+            os.chmod(self.path, 0o600)
+        except OSError:
+            pass
 
     def _connect(self):
         db = sqlite3.connect(self.path, timeout=10)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys = ON")
         return db
+
+    @contextmanager
+    def _db(self):
+        db = self._connect()
+        try:
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
 
     @staticmethod
     def _password(password, salt):
@@ -72,7 +89,7 @@ class AuthStore:
         salt = secrets.token_bytes(16)
         digest = self._password(password, salt)
         try:
-            with self._connect() as db:
+            with self._db() as db:
                 cur = db.execute(
                     "INSERT INTO users(email,password_hash,password_salt,created_at) VALUES(?,?,?,?)",
                     (email, digest, salt, int(time.time())),
