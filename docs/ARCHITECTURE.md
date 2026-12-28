@@ -1,6 +1,6 @@
 # KODRIXA Architecture and Security
 
-This document describes the current implementation on `main` and the deployment boundaries that remain before public production use. It is a modular-monolith architecture: the browser application and Python API are separate layers, while authentication and AI-provider responsibilities are isolated in backend modules. It intentionally avoids introducing a database server, framework, or build system for this student-project release.
+This document describes KODRIXA's modular-monolith design and its supported single-node production deployment. The browser application and Python API remain separate layers; account security and AI-provider concerns are isolated in backend modules. Caddy terminates HTTPS and Redis provides shared rate-limit state. SQLite remains the account/session store for the single backend node; multi-node deployment requires a shared relational database migration.
 
 ## 1. Component map
 
@@ -8,11 +8,13 @@ This document describes the current implementation on `main` and the deployment 
 |---|---|---|
 | User interface | `docs/*.html`, `docs/platform.css` | English multi-page interface and shared design system |
 | Browser modules | `docs/js/` | Page controllers, language registry, local demo engine, editor and same-origin API client |
-| HTTP boundary | `backend/server.py` | Static assets, API routing, origin/host checks, request limits, rate limiting and response validation |
+| HTTP boundary | `backend/server.py` | Static assets, API routing, origin/host checks, request limits, Redis-backed rate limiting and response validation |
+| Account security | `backend/auth.py`, `backend/security_features.py` | scrypt passwords, encrypted TOTP, one-time recovery codes, expiring reset tokens, SMTP TLS delivery and shared Redis sliding windows |
+| HTTPS edge | `Caddyfile`, `compose.yaml` | Automatic ACME certificate issuance/renewal, HTTP-to-HTTPS redirect, security headers and private proxy-to-app networking |
 | Identity and sessions | `backend/auth.py` | SQLite users, password hashing, opaque sessions, CSRF values and session cleanup |
 | AI provider boundary | `backend/server.py` (`call_provider`) | Server-side credentials, provider timeout, redirect refusal, response-size limit, strict JSON parsing and a bounded provider-concurrency gate |
 
-The frontend never receives the provider API key. Live AI requests use the same-origin `/api/*` endpoints and require an authenticated session. The local demo engine remains available for supported local patterns; it is not presented as a full natural-language model.
+The frontend never receives provider, Redis, SMTP or MFA-encryption credentials. Live AI requests use the same-origin `/api/*` endpoints and require an authenticated session. When MFA is enabled for an account, password authentication only creates a short-lived pre-authentication challenge; it does not create a session until a valid TOTP or unused recovery code is supplied. The local demo engine remains available for supported local patterns.
 
 ## 2. Request flow
 
@@ -45,6 +47,8 @@ For registration and sign-in, the browser first obtains a CSRF token, then submi
 - State-changing API requests must include a matching `Origin` and use a hostname in `KODRIXA_ALLOWED_HOSTS`. Missing or cross-origin values are rejected. The allowlist parser accepts only explicit DNS hostnames/IP addresses; wildcard entries, unspecified addresses, schemes, paths and ports fail closed even on loopback bindings.
 - AI routes require an authenticated session and a session-bound CSRF token.
 - Upstream AI calls are separately limited to eight concurrent requests process-wide. When all provider slots are occupied, the API returns `503` with `Retry-After` instead of allowing long provider waits to consume every available request worker.
+- Production rate limits use Redis Lua scripts and Redis server time for atomic sliding-window decisions across processes. IP identities are HMACed before use as Redis keys. If Redis is configured but unavailable, the request is rejected; production never silently downgrades to process-local limits.
+- The API trusts forwarded client IPs only from the exact trusted proxy CIDR configured for Caddy. Caddy overwrites `X-Forwarded-For` from its socket peer rather than accepting client-supplied values.
 - JSON request bodies are capped at 1 MB. Inputs are length-checked and language identifiers are allowlisted.
 - The per-process IP limiter is thread-safe and bounded. It allows at most 12 POST requests per IP in a 60-second window. Its bounded LRU bucket map retains recently active clients and evicts the least-recently-used identity when full.
 - The provider URL must use HTTPS, except localhost development. Redirects are refused so the bearer key is not forwarded to a redirect destination.
@@ -56,10 +60,13 @@ For registration and sign-in, the browser first obtains a CSRF token, then submi
 - Static file resolution follows filesystem symlinks before serving and rejects any resolved target outside the public `docs/` root or resolving to a private/blocked path.
 - Session and CSRF cookies are rejected when duplicate cookie names or duplicate `Cookie` headers are present; duplicate `X-CSRF-Token` headers are also rejected to prevent parser disagreement.
 - Both the session and CSRF cookies are `HttpOnly` and `SameSite=Strict`; the browser receives the CSRF value in the same-origin JSON response and does not read cookies through JavaScript.
+- TOTP secrets are encrypted at rest with a dedicated Fernet key outside the database. TOTP counters are monotonic to reject replay, MFA login challenges expire after five minutes and are limited to five attempts, and ten high-entropy recovery codes are stored as salted scrypt hashes and consumed once.
+- Password-reset tokens are random, stored only as SHA-256 hashes, expire after 30 minutes and are consumed once. Successful reset updates the scrypt password hash, deletes every active session and invalidates outstanding MFA login challenges. Reset requests return the same public message for known and unknown emails.
+- Reset email is delivered through authenticated SMTP with TLS. A bounded in-memory delivery queue prevents reset requests from creating unbounded mail threads; SMTP credentials remain in server environment variables.
 - Curated hardware HTML permits only explicitly escaped text plus exact `<strong>` tags. Wiring colors must be six-digit hexadecimal values, and displayed quantities must be bounded non-negative integers.
 - Git ignores local SQLite databases and sidecars, database backups, logs and private certificate containers to reduce accidental publication of runtime data.
-- Login and account creation have separate per-IP limits (5 sign-in attempts per 15 minutes; 3 registrations per hour), in addition to the general API limit. These in-memory limits are per process and must be supplemented at the reverse proxy for multi-worker deployments.
-- Responses add a restrictive Content Security Policy, same-origin isolation/resource policies and additional browser hardening headers. HSTS is emitted only when `KODRIXA_COOKIE_SECURE=1`; GitHub Pages documents carry a CSP meta policy because GitHub Pages does not expose arbitrary response-header configuration.
+- Login, registration, MFA verification and password-reset requests have separate IP limits, with an additional per-email reset limit. In development these use a bounded local fallback; production requires Redis and shares the counters across processes.
+- Responses add a restrictive Content Security Policy, same-origin isolation/resource policies and additional browser hardening headers. The Caddy edge issues and renews HTTPS certificates, redirects HTTP to HTTPS and emits HSTS. The account page uses `no-referrer` and `no-store` to protect password-reset tokens in the URL; GitHub Pages itself continues to serve only static assets.
 - Public-interface binding fails closed unless secure cookies are enabled and explicit hostnames are configured. Secure-cookie mode rejects non-HTTPS Origin values.
 - Access logs omit query strings, and the HTTP response no longer identifies its Python implementation in the Server header.
 
@@ -83,25 +90,27 @@ These checks improve response integrity, but they do **not** prove that generate
 ## 6. Performance and reliability decisions
 
 - SQLite WAL mode allows concurrent reads while short writes are in progress; a busy timeout reduces transient lock failures.
+- Redis stores the IP/account/authentication sliding windows using atomic Lua scripts so independent app processes see the same request counters.
 - Indexes support session expiry cleanup and per-user session lookup.
 - The shared in-memory LRU rate-limit buckets are protected by a lock because the HTTP server handles requests concurrently; eviction remains bounded at 5,000 identities.
 - A non-blocking provider semaphore caps upstream concurrency at eight, keeping long external calls from starving all request workers and bounding concurrent provider-response memory.
 - Request, provider-response and model-output limits bound memory use at the API boundary.
-- The implementation uses Python's standard library to keep setup small and dependencies minimal.
+- The core HTTP and account modules use Python standard-library facilities; `cryptography` supplies authenticated encryption for TOTP secrets and `redis` supplies atomic shared throttling. The production Compose stack includes Caddy and Redis.
 
 ## 7. Deployment requirements and known limits
 
-1. GitHub Pages can serve the static frontend, but it cannot run the Python API. Live accounts and AI require the frontend and backend to be deployed under the same origin.
-2. Use HTTPS, set `KODRIXA_COOKIE_SECURE=1`, and set `KODRIXA_ALLOWED_HOSTS` to the public hostname (comma-separated hostnames only).
-3. Keep `KODRIXA_DB_PATH` on private persistent storage outside `docs/`, and configure backups.
-4. The built-in `ThreadingHTTPServer` is for learning/development, not a hardened production server. Put it behind a maintained HTTPS reverse proxy, configure proxy-level connection/body timeouts and distributed IP/account throttling, and do not expose the development listener directly to the internet.
-5. The in-memory IP rate limiter is per process and does not coordinate multiple workers or servers. Add proxy-level distributed limits, per-account quotas, monitoring and alerting before a public launch.
-6. Email verification, password reset/recovery, MFA, project persistence, billing and production account support are not implemented yet.
-7. Restrict `KODRIXA_API_BASE` to a provider you trust and keep the provider key only in server environment variables.
+1. GitHub Pages can serve the static frontend but cannot run the Python API, Redis or SMTP worker. The Compose deployment serves `docs/` and the API from one HTTPS origin behind Caddy.
+2. Point a public DNS A record at the VPS, open inbound TCP 80/443 (and optional UDP 443), and set `KODRIXA_DOMAIN`, `KODRIXA_PUBLIC_URL` and `KODRIXA_ALLOWED_HOSTS` to that exact hostname. Caddy manages ACME certificates and renewal.
+3. Use the provided `compose.yaml`; only Caddy publishes host ports. The Python API and Redis are private on Docker networks. Keep Redis authenticated and private, use persistent named volumes, and store `.env` only on the VPS.
+4. Production mode fails closed unless Redis, its HMAC secret, a Fernet MFA key, trusted proxy CIDRs, secure cookies, an HTTPS public URL and TLS SMTP credentials are configured.
+5. The included `ThreadingHTTPServer` remains a bounded reference HTTP server behind Caddy; it is not exposed directly. Apply host firewall rules, keep Docker and images patched, and monitor edge/app/Redis logs.
+6. The account database remains SQLite and the Compose file intentionally deploys a single backend node. Redis counters are shared across processes, but do not horizontally scale application nodes until account/session storage is migrated to PostgreSQL or another shared transactional database.
+7. Configure encrypted/off-host backups for `/data`, Redis and Caddy state. Test restores and retain the Fernet key securely; losing it makes stored TOTP secrets undecryptable.
+8. Email verification, WebAuthn/passkeys, session inventory UI, project persistence, billing, incident response and security monitoring remain separate work.
 
 ## 8. Validation
 
-The GitHub Actions workflow checks every frontend JavaScript file with Node, runs frontend and generated-code tests, compiles backend Python modules, and runs the unit and HTTP-route test suite. Node verifies the exact 15-entry registry, mutable-variable emission, and actual generated program behavior. It compiles and runs Fibonacci examples in C, C++, C#, Java, Go and Rust; runs JavaScript, Python, PHP and Ruby; and executes generated SQL in SQLite. The backend test suite covers all 15 supported language prompts, payload validation, model-output normalization, line accuracy, origin/host enforcement, registration, cookie/session behavior, CSRF rejection, password hashing and session limits. These tests validate representative programs, not every possible user prompt or every construct in all languages.
+The GitHub Actions workflow checks every frontend JavaScript file with Node, runs frontend and generated-code tests, compiles backend Python modules, and runs the unit and HTTP-route test suite. Node verifies the exact 15-entry registry, mutable-variable emission, and actual generated program behavior. It compiles and runs Fibonacci examples in C, C++, C#, Java, Go and Rust; runs JavaScript, Python, PHP and Ruby; and executes generated SQL in SQLite. The backend test suite covers all 15 supported language prompts, payload validation, model-output normalization, line accuracy, origin/host enforcement, registration, cookie/session behavior, CSRF rejection, password hashing, MFA enrollment/replay prevention/recovery codes, password-reset expiry/one-time use/session revocation, trusted-proxy IP handling and session limits. These tests validate representative programs, not every possible user prompt or every construct in all languages.
 
 
 ## 9. Additional hardening and performance controls
@@ -136,13 +145,13 @@ Before claiming an optimization, record a baseline and compare it after the chan
 
 The repository currently has functional tests, but no browser-level performance budget or production load-test environment. Those are prerequisites for defensible performance claims.
 
-## 12. Security items still required before public launch
+## 12. Security work remaining after this upgrade
 
-- Email verification and secure password reset with single-use, expiring tokens.
-- MFA (prefer WebAuthn/passkeys; TOTP can be a compatible fallback) and recovery-code handling.
-- Session inventory/revocation UI, reauthentication for sensitive actions, and password-change session invalidation.
-- Shared rate limiting and abuse monitoring at the gateway; bot protection where justified.
-- Dependency and source scanning, secret scanning, alert routing, backup restoration drills and a documented incident response plan.
-- A production application server, TLS termination, private persistent database, and environment-specific configuration validation.
+- Email-address verification with single-use, expiring verification tokens.
+- WebAuthn/passkeys as a phishing-resistant second factor; current authenticator MFA uses TOTP with one-time recovery codes.
+- Session inventory/revocation UI, reauthentication for sensitive account actions, and alerts on suspicious sign-in attempts.
+- Monitoring, alert routing, a documented incident-response process, and regular encrypted backup/restore drills.
+- A maintained production WSGI/ASGI application server and a migration from SQLite to a shared transactional database before running multiple backend nodes.
+- Security testing of the live VPS edge configuration, including TLS certificate renewal, SMTP delivery, Redis availability, firewall exposure and restore procedures.
 
-These are intentionally listed as outstanding work, not features that the current repository already provides.
+The repository now contains code and deployment configuration for Caddy HTTPS, Redis-backed shared throttling, TOTP MFA/recovery codes and email-based password resets. These protections are not active on the GitHub Pages static site. They become operational only after the Compose stack is deployed on a public VPS, DNS/ports are correct, and real server secrets and SMTP credentials are configured. No security design can promise 100% protection.

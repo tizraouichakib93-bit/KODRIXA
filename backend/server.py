@@ -20,10 +20,12 @@ import os
 import re
 import sys
 import time
+import hashlib
 import secrets
 import hmac
 import ipaddress
 import threading
+import queue
 from http.cookies import SimpleCookie
 from collections import OrderedDict, deque
 from urllib.parse import unquote, urlsplit
@@ -33,6 +35,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from auth import AuthError, AuthStore
+from security_features import RedisRateLimiter, provisioning_uri, send_password_reset_email
 
 # Serve the frontend from ../docs (repo root/docs), regardless of the
 # directory the server is launched from.
@@ -54,6 +57,9 @@ CLIENT_SOCKET_TIMEOUT = 10
 RATE_BUCKETS = OrderedDict()
 RATE_LOCK = threading.Lock()
 PROVIDER_SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT_PROVIDER_REQUESTS)
+SHARED_RATE_LIMITER = None
+SHARED_RATE_LIMITER_LOCK = threading.Lock()
+PASSWORD_MAIL_QUEUE = queue.Queue(maxsize=100)
 MAX_PROVIDER_RESPONSE_BYTES = 512 * 1024
 MAX_MODEL_OUTPUT_BYTES = 256 * 1024
 SECURITY_CSP = (
@@ -403,18 +409,31 @@ def parse_request_json(raw_body):
 
 
 def validate_auth_payload(path, payload):
-    """Reject unknown auth fields so endpoints have a deliberately small contract."""
+    """Reject unknown account fields so every security endpoint has a strict contract."""
     expected = {
         "/api/auth/register": {"email", "password"},
         "/api/auth/login": {"email", "password"},
         "/api/auth/logout": set(),
-    }[path]
+        "/api/auth/login/mfa": {"code"},
+        "/api/auth/mfa/setup": {"password"},
+        "/api/auth/mfa/enable": {"code"},
+        "/api/auth/mfa/disable": {"password", "code"},
+        "/api/auth/password/reset/request": {"email"},
+        "/api/auth/password/reset/confirm": {"token", "password"},
+    }.get(path)
+    if expected is None:
+        raise ValueError("Unknown account endpoint.")
     unexpected = set(payload) - expected
     if unexpected:
         raise ValueError("Unexpected field: " + sorted(unexpected)[0])
     missing = expected - set(payload)
     if missing:
         raise ValueError("Missing or invalid field: " + sorted(missing)[0])
+    for field in expected:
+        if not isinstance(payload.get(field), str) or not payload[field].strip():
+            raise ValueError("Missing or invalid field: " + field)
+        if len(payload[field]) > (320 if field == "email" else 256):
+            raise ValueError("Input is too long.")
 
 
 def validate_payload(op, payload):
@@ -502,15 +521,20 @@ class Handler(SimpleHTTPRequestHandler):
     def end_headers(self):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        request_path = urlsplit(getattr(self, "path", "")).path.lower()
+        self.send_header(
+            "Referrer-Policy",
+            "no-referrer" if request_path.endswith("/account.html") else "strict-origin-when-cross-origin",
+        )
         self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
         self.send_header("Content-Security-Policy", SECURITY_CSP)
         self.send_header("Cross-Origin-Opener-Policy", "same-origin")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("X-Permitted-Cross-Domain-Policies", "none")
-        request_path = urlsplit(getattr(self, "path", "")).path.lower()
         if not request_path.startswith("/api/"):
-            if request_path.endswith(".html") or request_path in ("", "/"):
+            if request_path.endswith("/account.html"):
+                self.send_header("Cache-Control", "no-store")
+            elif request_path.endswith(".html") or request_path in ("", "/"):
                 self.send_header("Cache-Control", "no-cache")
             elif request_path.endswith((".js", ".css", ".woff2", ".svg", ".png", ".webp", ".ico")):
                 self.send_header("Cache-Control", "public, max-age=3600")
@@ -566,9 +590,48 @@ class Handler(SimpleHTTPRequestHandler):
         except (ValueError, RuntimeError):
             return False
 
+    def _client_ip(self):
+        """Trust a forwarded address only when the immediate peer is a trusted proxy."""
+        peer = self.client_address[0]
+        try:
+            peer_ip = ipaddress.ip_address(peer)
+        except ValueError:
+            return "invalid-peer"
+        configured = os.environ.get("KODRIXA_TRUSTED_PROXY_CIDRS", "")
+        networks = []
+        for item in configured.split(","):
+            if item.strip():
+                try:
+                    networks.append(ipaddress.ip_network(item.strip(), strict=False))
+                except ValueError:
+                    return peer_ip.compressed
+        if not any(peer_ip in network for network in networks):
+            return peer_ip.compressed
+        forwarded = self._header_values("X-Forwarded-For")
+        if len(forwarded) != 1 or "," in forwarded[0]:
+            return peer_ip.compressed
+        try:
+            return ipaddress.ip_address(forwarded[0].strip()).compressed
+        except ValueError:
+            return peer_ip.compressed
+
     def _rate_limited(self, scope="api", limit=RATE_LIMIT, window=RATE_WINDOW, identity=None):
+        global SHARED_RATE_LIMITER
+        bucket_identity = identity if identity is not None else self._client_ip()
+        redis_url = os.environ.get("KODRIXA_REDIS_URL", "").strip()
+        if redis_url:
+            try:
+                with SHARED_RATE_LIMITER_LOCK:
+                    if SHARED_RATE_LIMITER is None:
+                        SHARED_RATE_LIMITER = RedisRateLimiter(
+                            redis_url, os.environ.get("KODRIXA_RATE_LIMIT_SECRET", "")
+                        )
+                    limiter = SHARED_RATE_LIMITER
+                return not limiter.allow(bucket_identity, scope, limit, window)
+            except Exception:
+                sys.stderr.write("[kodrixa] shared rate limiter unavailable; rejecting request\\n")
+                return True
         now = time.monotonic()
-        bucket_identity = identity if identity is not None else self.client_address[0]
         bucket_key = (str(bucket_identity), scope)
         with RATE_LOCK:
             bucket = RATE_BUCKETS.get(bucket_key)
@@ -621,18 +684,21 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception:
             return ""
 
-    def _cookie_headers(self, session=None, csrf=None, clear=False):
+    def _cookie_headers(self, session=None, csrf=None, pending=None, clear=False):
         secure = "; Secure" if os.environ.get("KODRIXA_COOKIE_SECURE") == "1" else ""
         if clear:
             return [
                 ("Set-Cookie", "kx_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" + secure),
                 ("Set-Cookie", "kx_csrf=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" + secure),
+                ("Set-Cookie", "kx_mfa_pending=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" + secure),
             ]
         headers = []
         if session is not None:
             headers.append(("Set-Cookie", "kx_session=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=604800%s" % (session, secure)))
         if csrf is not None:
             headers.append(("Set-Cookie", "kx_csrf=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=604800%s" % (csrf, secure)))
+        if pending is not None:
+            headers.append(("Set-Cookie", "kx_mfa_pending=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=300%s" % (pending, secure)))
         return headers
 
     def _current_session(self):
@@ -744,17 +810,28 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
-        auth_routes = ("/api/auth/register", "/api/auth/login", "/api/auth/logout")
-        if path not in auth_routes and not (path.startswith("/api/") and path[len("/api/"):] in OPS):
+        auth_routes = (
+            "/api/auth/register", "/api/auth/login", "/api/auth/logout",
+            "/api/auth/login/mfa", "/api/auth/mfa/setup", "/api/auth/mfa/enable",
+            "/api/auth/mfa/disable", "/api/auth/password/reset/request",
+            "/api/auth/password/reset/confirm",
+        )
+        is_ai_route = path.startswith("/api/") and path[len("/api/"):] in OPS
+        if path not in auth_routes and not is_ai_route:
             self._send_json({"error": "Unknown API endpoint."}, 404)
             return
         if not self._same_origin():
             self._send_json({"error": "Cross-origin API requests are not allowed."}, 403)
             return
+
         if path == "/api/auth/login":
             limited = self._rate_limited("auth-login", AUTH_LOGIN_RATE_LIMIT, AUTH_LOGIN_RATE_WINDOW)
         elif path == "/api/auth/register":
             limited = self._rate_limited("auth-register", AUTH_REGISTER_RATE_LIMIT, AUTH_REGISTER_RATE_WINDOW)
+        elif path == "/api/auth/password/reset/request":
+            limited = self._rate_limited("password-reset-ip", 3, 60 * 60)
+        elif path == "/api/auth/login/mfa":
+            limited = self._rate_limited("auth-mfa", 5, 5 * 60)
         else:
             limited = self._rate_limited()
         if limited:
@@ -802,8 +879,10 @@ class Handler(SimpleHTTPRequestHandler):
             except ValueError as exc:
                 self._send_json({"error": str(exc)}, 400)
                 return
+            if not self._csrf_ok():
+                self._send_json({"error": "Security token expired. Refresh the page and try again."}, 403)
+                return
 
-        if path in auth_routes:
             if path == "/api/auth/logout":
                 session_token = self._cookie("kx_session")
                 session = AUTH.get_session(session_token)
@@ -813,24 +892,154 @@ class Handler(SimpleHTTPRequestHandler):
                 AUTH.delete_session(session_token)
                 self._send_json({"ok": True}, headers=self._cookie_headers(clear=True))
                 return
-            if not self._csrf_ok():
-                self._send_json({"error": "Security token expired. Refresh the page and try again."}, 403)
-                return
+
             if path == "/api/auth/register":
                 try:
                     user = AUTH.register(payload.get("email"), payload.get("password"))
                 except AuthError as exc:
                     self._send_json({"error": str(exc)}, 400)
                     return
-            else:
+                token, csrf = AUTH.create_session(user["id"])
+                self._send_json(
+                    {"user": user, "csrf": csrf},
+                    headers=self._cookie_headers(session=token, csrf=csrf),
+                )
+                return
+
+            if path == "/api/auth/login":
+                email_key = hashlib.sha256(
+                    payload.get("email", "").strip().lower().encode("utf-8")
+                ).hexdigest()
+                if self._rate_limited(
+                    "auth-login-email", AUTH_LOGIN_RATE_LIMIT, AUTH_LOGIN_RATE_WINDOW,
+                    identity="email:" + email_key,
+                ):
+                    self._send_json({"error": "Too many requests. Please wait before trying again."}, 429)
+                    return
                 user = AUTH.authenticate(payload.get("email"), payload.get("password"))
                 if not user:
                     self._send_json({"error": "Email or password is incorrect."}, 401)
                     return
-            token, csrf = AUTH.create_session(user["id"])
-            self._send_json({"user": user, "csrf": csrf},
-                            headers=self._cookie_headers(session=token, csrf=csrf))
-            return
+                if user.get("mfa_enabled"):
+                    pending = AUTH.create_mfa_challenge(user["id"])
+                    self._send_json(
+                        {"mfa_required": True}, status=202,
+                        headers=self._cookie_headers(pending=pending),
+                    )
+                    return
+                token, csrf = AUTH.create_session(user["id"])
+                self._send_json(
+                    {"user": user, "csrf": csrf},
+                    headers=self._cookie_headers(session=token, csrf=csrf),
+                )
+                return
+
+            if path == "/api/auth/login/mfa":
+                user = AUTH.complete_mfa_challenge(
+                    self._cookie("kx_mfa_pending"), payload.get("code"),
+                    os.environ.get("KODRIXA_MFA_ENCRYPTION_KEY", ""),
+                )
+                if not user:
+                    self._send_json({"error": "The authenticator or recovery code is invalid, expired, or already used."}, 401)
+                    return
+                token, csrf = AUTH.create_session(user["id"])
+                headers = self._cookie_headers(session=token, csrf=csrf)
+                headers.append((
+                    "Set-Cookie",
+                    "kx_mfa_pending=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"
+                    + ("; Secure" if os.environ.get("KODRIXA_COOKIE_SECURE") == "1" else ""),
+                ))
+                self._send_json({"user": user, "csrf": csrf}, headers=headers)
+                return
+
+            if path == "/api/auth/password/reset/request":
+                email = payload.get("email", "").strip().lower()
+                email_key = hashlib.sha256(email.encode("utf-8")).hexdigest()
+                if self._rate_limited("password-reset-email", 3, 60 * 60, identity="email:" + email_key):
+                    self._send_json({"error": "Too many requests. Please wait before trying again."}, 429)
+                    return
+                reset = AUTH.create_password_reset(email)
+                if reset:
+                    try:
+                        PASSWORD_MAIL_QUEUE.put_nowait((
+                            reset[0], reset[1], os.environ.get("KODRIXA_PUBLIC_URL", "")
+                        ))
+                    except queue.Full:
+                        sys.stderr.write("[kodrixa] password reset mail queue is full\\n")
+                self._send_json({
+                    "ok": True,
+                    "message": "If an account matches that address, a reset link will be sent.",
+                })
+                return
+
+            if path == "/api/auth/password/reset/confirm":
+                try:
+                    changed = AUTH.consume_password_reset(payload.get("token"), payload.get("password"))
+                except AuthError as exc:
+                    self._send_json({"error": str(exc)}, 400)
+                    return
+                if not changed:
+                    self._send_json({"error": "The reset link is invalid or expired. Request a new one."}, 400)
+                    return
+                self._send_json(
+                    {"ok": True, "message": "Password updated. Sign in again."},
+                    headers=self._cookie_headers(clear=True),
+                )
+                return
+
+            session = self._current_session()
+            if not session or not self._csrf_ok(session["csrf"]):
+                self._send_json({"error": "Authentication or security token expired."}, 401)
+                return
+            user_id = session["user"]["id"]
+
+            if path == "/api/auth/mfa/setup":
+                user = AUTH.authenticate(session["user"]["email"], payload.get("password"))
+                if not user:
+                    self._send_json({"error": "Current password is incorrect."}, 401)
+                    return
+                try:
+                    secret = AUTH.start_mfa_setup(
+                        user_id, os.environ.get("KODRIXA_MFA_ENCRYPTION_KEY", "")
+                    )
+                except (AuthError, RuntimeError) as exc:
+                    self._send_json({"error": str(exc)}, 400)
+                    return
+                self._send_json({
+                    "secret": secret,
+                    "otpauth_uri": provisioning_uri(session["user"]["email"], secret),
+                })
+                return
+
+            if path == "/api/auth/mfa/enable":
+                try:
+                    codes = AUTH.confirm_mfa_setup(
+                        user_id, payload.get("code"),
+                        os.environ.get("KODRIXA_MFA_ENCRYPTION_KEY", ""),
+                    )
+                except (AuthError, RuntimeError) as exc:
+                    self._send_json({"error": str(exc)}, 400)
+                    return
+                self._send_json({"ok": True, "backup_codes": codes})
+                return
+
+            if path == "/api/auth/mfa/disable":
+                disabled = AUTH.disable_mfa(
+                    user_id, payload.get("password"), payload.get("code"),
+                    os.environ.get("KODRIXA_MFA_ENCRYPTION_KEY", ""),
+                    self._cookie("kx_session"),
+                )
+                if not disabled:
+                    self._send_json({"error": "Password or authenticator/recovery code is incorrect."}, 401)
+                    return
+                current = AUTH.get_session(self._cookie("kx_session"))
+                self._send_json({
+                    "ok": True,
+                    "user": current["user"] if current else {
+                        "id": user_id, "email": session["user"]["email"], "mfa_enabled": False
+                    },
+                })
+                return
 
         session = self._current_session()
         if not session:
@@ -841,8 +1050,7 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if self._rate_limited(
             "ai-user-" + str(session["user"]["id"]),
-            AI_USER_RATE_LIMIT,
-            AI_USER_RATE_WINDOW,
+            AI_USER_RATE_LIMIT, AI_USER_RATE_WINDOW,
             identity="user:" + str(session["user"]["id"]),
         ):
             self._send_json({"error": "Your account has reached its AI request limit. Please wait before trying again."}, 429)
@@ -856,8 +1064,7 @@ class Handler(SimpleHTTPRequestHandler):
             if not PROVIDER_SLOTS.acquire(blocking=False):
                 self._send_json(
                     {"error": "The AI service is busy. Please retry shortly."},
-                    503,
-                    headers=[("Retry-After", "5")],
+                    503, headers=[("Retry-After", "5")],
                 )
                 return
             try:
@@ -871,20 +1078,40 @@ class Handler(SimpleHTTPRequestHandler):
                 self._send_json(normalized)
             finally:
                 PROVIDER_SLOTS.release()
-        except urllib.error.HTTPError as e:
-            self._send_json({"error": "The AI provider rejected the request (HTTP %d). Check the server key, base URL and model." % e.code}, 502)
+        except urllib.error.HTTPError as exc:
+            self._send_json({"error": "The AI provider rejected the request (HTTP %d). Check the server key, base URL and model." % exc.code}, 502)
         except urllib.error.URLError:
             self._send_json({"error": "Could not reach the AI provider. Check KODRIXA_API_BASE and your network."}, 502)
-        except ValueError as e:
-            message = str(e) if str(e).startswith(("Missing or invalid", "Unexpected field", "Input is too long", "Unsupported", "Source and target")) else "The AI provider returned an unexpected response."
-            status = 400 if message != "The AI provider returned an unexpected response." else 502
-            self._send_json({"error": message}, status)
+        except ValueError as exc:
+            message = str(exc) if str(exc).startswith((
+                "Missing or invalid", "Unexpected field", "Input is too long",
+                "Unsupported", "Source and target",
+            )) else "The AI provider returned an unexpected response."
+            self._send_json(
+                {"error": message},
+                400 if message != "The AI provider returned an unexpected response." else 502,
+            )
         except (KeyError, IndexError, TypeError, TimeoutError, OSError):
             self._send_json({"error": "The AI provider returned an unexpected response. Try again or check the model setting."}, 502)
 
 
+def parse_trusted_proxy_cidrs(value):
+    networks = []
+    if not isinstance(value, str) or not value.strip():
+        return networks
+    for item in value.split(","):
+        try:
+            network = ipaddress.ip_network(item.strip(), strict=False)
+        except ValueError as exc:
+            raise RuntimeError("KODRIXA_TRUSTED_PROXY_CIDRS contains an invalid network.") from exc
+        if network.prefixlen != network.max_prefixlen:
+            raise RuntimeError("Trusted proxy entries must be exact host IPs (/32 or /128), not broad networks.")
+        networks.append(network)
+    return networks
+
+
 def validate_runtime_config(host=None):
-    """Fail closed when server binding or allowed-host configuration is unsafe."""
+    """Fail closed when production security dependencies or edge settings are missing."""
     host = host if host is not None else os.environ.get("KODRIXA_HOST", "127.0.0.1")
     try:
         is_loopback = ipaddress.ip_address(host.strip("[]")).is_loopback
@@ -893,19 +1120,103 @@ def validate_runtime_config(host=None):
 
     configured = os.environ.get("KODRIXA_ALLOWED_HOSTS")
     configured_hosts = parse_allowed_hosts(configured) if configured is not None else set()
-    if is_loopback:
-        return True
-    if os.environ.get("KODRIXA_COOKIE_SECURE") != "1":
-        raise RuntimeError("Public binding requires KODRIXA_COOKIE_SECURE=1 behind an HTTPS reverse proxy.")
-    if not configured_hosts:
-        raise RuntimeError("Public binding requires explicit hostnames in KODRIXA_ALLOWED_HOSTS.")
+    if not is_loopback:
+        if os.environ.get("KODRIXA_COOKIE_SECURE") != "1":
+            raise RuntimeError("Public binding requires KODRIXA_COOKIE_SECURE=1 behind an HTTPS reverse proxy.")
+        if not configured_hosts:
+            raise RuntimeError("Public binding requires explicit hostnames in KODRIXA_ALLOWED_HOSTS.")
+
+    if os.environ.get("KODRIXA_ENV", "development").lower() == "production":
+        required = (
+            "KODRIXA_REDIS_URL", "KODRIXA_REDIS_PASSWORD",
+            "KODRIXA_RATE_LIMIT_SECRET", "KODRIXA_MFA_ENCRYPTION_KEY",
+            "KODRIXA_PUBLIC_URL", "KODRIXA_SMTP_HOST",
+            "KODRIXA_SMTP_USER", "KODRIXA_SMTP_PASSWORD",
+            "KODRIXA_SMTP_FROM",
+        )
+        missing = [name for name in required if not os.environ.get(name, "").strip()]
+        if missing:
+            raise RuntimeError("Production configuration is missing: " + ", ".join(missing))
+        placeholders = [
+            name for name in required
+            if any(marker in os.environ.get(name, "").upper()
+                   for marker in ("REPLACE_WITH", "EXAMPLE.COM", "YOUR_DOMAIN"))
+        ]
+        if placeholders:
+            raise RuntimeError("Production configuration still contains example placeholders: " + ", ".join(placeholders))
+        if not re.fullmatch(r"[0-9a-fA-F]{64}", os.environ["KODRIXA_REDIS_PASSWORD"]):
+            raise RuntimeError("KODRIXA_REDIS_PASSWORD must be a 64-character hexadecimal secret.")
+        if os.environ.get("KODRIXA_COOKIE_SECURE") != "1":
+            raise RuntimeError("Production requires KODRIXA_COOKIE_SECURE=1.")
+        if len(os.environ["KODRIXA_RATE_LIMIT_SECRET"].encode("utf-8")) < 32:
+            raise RuntimeError("KODRIXA_RATE_LIMIT_SECRET must contain at least 32 bytes.")
+        redis_url = urlsplit(os.environ["KODRIXA_REDIS_URL"])
+        if (redis_url.scheme != "redis" or redis_url.hostname != "redis" or
+                redis_url.port != 6379 or redis_url.username not in (None, "") or
+                redis_url.password != os.environ["KODRIXA_REDIS_PASSWORD"] or
+                redis_url.path not in ("/0", "")):
+            raise RuntimeError("KODRIXA_REDIS_URL must point to the private authenticated redis:6379/0 service.")
+        try:
+            from cryptography.fernet import Fernet
+            Fernet(os.environ["KODRIXA_MFA_ENCRYPTION_KEY"].encode("ascii"))
+        except Exception as exc:
+            raise RuntimeError("KODRIXA_MFA_ENCRYPTION_KEY must be a valid Fernet key.") from exc
+        public = urlsplit(os.environ["KODRIXA_PUBLIC_URL"])
+        try:
+            public_port = public.port
+        except ValueError as exc:
+            raise RuntimeError("KODRIXA_PUBLIC_URL contains an invalid port.") from exc
+        if (public.scheme != "https" or not public.hostname or public.username or
+                public.password or public.query or public.fragment or
+                public_port not in (None, 443) or public.path not in ("", "/") or
+                public.hostname.lower() not in configured_hosts):
+            raise RuntimeError("KODRIXA_PUBLIC_URL must be the HTTPS origin matching KODRIXA_ALLOWED_HOSTS.")
+        trusted_proxies = parse_trusted_proxy_cidrs(
+            os.environ.get("KODRIXA_TRUSTED_PROXY_CIDRS", "")
+        )
+        if not trusted_proxies:
+            raise RuntimeError("Production requires explicit KODRIXA_TRUSTED_PROXY_CIDRS.")
+        if not any(
+            network.version == 4 and str(network.network_address) == "172.30.0.2"
+            and network.prefixlen == 32
+            for network in trusted_proxies
+        ):
+            raise RuntimeError("The configured trusted proxy must include the Caddy edge address 172.30.0.2/32.")
+        try:
+            smtp_port = int(os.environ.get("KODRIXA_SMTP_PORT", "587"))
+        except ValueError as exc:
+            raise RuntimeError("KODRIXA_SMTP_PORT must be a valid port.") from exc
+        if not 1 <= smtp_port <= 65535:
+            raise RuntimeError("KODRIXA_SMTP_PORT must be between 1 and 65535.")
+        global SHARED_RATE_LIMITER
+        SHARED_RATE_LIMITER = RedisRateLimiter(
+            os.environ["KODRIXA_REDIS_URL"], os.environ["KODRIXA_RATE_LIMIT_SECRET"]
+        )
     return True
+
+
+def _password_reset_mail_worker():
+    """Deliver reset email off-request with a fixed-size, bounded queue."""
+    while True:
+        item = PASSWORD_MAIL_QUEUE.get()
+        try:
+            if item is not None:
+                try:
+                    send_password_reset_email(item[0], item[1], item[2])
+                except Exception:
+                    sys.stderr.write("[kodrixa] password reset email delivery failed\\n")
+        finally:
+            PASSWORD_MAIL_QUEUE.task_done()
 
 
 def main():
     host = os.environ.get("KODRIXA_HOST", "127.0.0.1")
     port = int(os.environ.get("KODRIXA_PORT", "8000"))
     validate_runtime_config(host)
+    mail_worker = threading.Thread(
+        target=_password_reset_mail_worker, name="kodrixa-password-mail", daemon=True
+    )
+    mail_worker.start()
     server = BoundedThreadingHTTPServer((host, port), Handler)
     state = "LIVE AI configured" if configured() else "DEMO mode (set KODRIXA_API_KEY for live AI)"
     print("KODRIXA serving %s at http://%s:%d  [%s]" % (ROOT, host, port, state))

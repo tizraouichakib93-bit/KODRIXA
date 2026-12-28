@@ -4,9 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src &#39;self&#39;; script-src &#39;self&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; img-src &#39;self&#39; data:; font-src &#39;self&#39;; connect-src &#39;self&#39;; frame-src &#39;none&#39;; manifest-src &#39;self&#39;; object-src &#39;none&#39;; base-uri &#39;self&#39;; form-action &#39;self&#39;; upgrade-insecure-requests">
-  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="referrer" content="no-referrer">
   <title>Account · KODRIXA</title>
-  <meta name="description" content="Create a secure KODRIXA account or sign in to your workspace.">
+  <meta name="description" content="Secure KODRIXA account access, authenticator MFA and password recovery.">
   <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#7c3aed">
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
@@ -22,12 +22,12 @@
       <div class="container">
         <span class="eyebrow">Your KODRIXA workspace</span>
         <h1>Your account. <span class="gradient-text">Your workspace.</span></h1>
-        <p class="lede">Sign in securely to use live AI tools and access your workspace.</p>
+        <p class="lede">Sign in securely to use live AI tools and manage account protection.</p>
       </div>
     </section>
     <section class="container auth-layout">
       <div class="auth-card" id="authPanel">
-        <div class="auth-tabs" role="tablist" aria-label="Account access">
+        <div class="auth-tabs" id="authTabs" role="tablist" aria-label="Account access">
           <button type="button" class="auth-tab active" id="signInTab" aria-selected="true">Sign in</button>
           <button type="button" class="auth-tab" id="registerTab" aria-selected="false">Create account</button>
         </div>
@@ -40,10 +40,38 @@
           <input class="auth-input" id="authPassword" name="password" type="password" autocomplete="current-password" minlength="12" maxlength="128" required>
           <p class="auth-hint" id="passwordHint" hidden>Use at least 12 characters, including a letter and a number.</p>
           <button class="button button-primary auth-submit" id="authSubmit" type="submit">Sign in</button>
+          <button class="auth-link" id="forgotPassword" type="button">Forgot your password?</button>
           <p class="auth-message" id="authMessage" role="status" aria-live="polite"></p>
           <p class="auth-footnote">Passwords are never stored in your browser. Use a unique password you do not use on other sites.</p>
         </form>
+        <form class="auth-form" id="mfaChallengeForm" hidden>
+          <h2>Two-step verification</h2>
+          <p class="auth-copy">Enter the six-digit code from your authenticator app, or one unused recovery code.</p>
+          <label class="field-label" for="mfaLoginCode">Authenticator / recovery code</label>
+          <input class="auth-input" id="mfaLoginCode" inputmode="text" autocomplete="one-time-code" maxlength="40" required>
+          <button class="button button-primary auth-submit" type="submit">Verify and sign in</button>
+          <button class="auth-link" id="mfaBackToLogin" type="button">Back to sign in</button>
+          <p class="auth-message" id="mfaLoginMessage" role="status" aria-live="polite"></p>
+        </form>
+        <form class="auth-form" id="resetRequestForm" hidden>
+          <h2>Reset your password</h2>
+          <p class="auth-copy">Enter your account email. When it matches an account, we will send a one-time reset link.</p>
+          <label class="field-label" for="resetEmail">Email address</label>
+          <input class="auth-input" id="resetEmail" type="email" autocomplete="email" maxlength="320" required>
+          <button class="button button-primary auth-submit" type="submit">Send reset link</button>
+          <button class="auth-link" id="resetBackToLogin" type="button">Back to sign in</button>
+          <p class="auth-message" id="resetRequestMessage" role="status" aria-live="polite"></p>
+        </form>
+        <form class="auth-form" id="resetConfirmForm" hidden>
+          <h2>Choose a new password</h2>
+          <p class="auth-copy">Reset links expire after 30 minutes and can only be used once.</p>
+          <label class="field-label" for="newPassword">New password</label>
+          <input class="auth-input" id="newPassword" type="password" autocomplete="new-password" minlength="12" maxlength="128" required>
+          <button class="button button-primary auth-submit" type="submit">Update password</button>
+          <p class="auth-message" id="resetConfirmMessage" role="status" aria-live="polite"></p>
+        </form>
       </div>
+
       <div class="auth-card auth-dashboard" id="accountPanel" hidden>
         <span class="eyebrow">Signed in</span>
         <h2>Welcome to your workspace.</h2>
@@ -52,9 +80,39 @@
           <a class="button button-primary" href="generator.html">Open Code Generator</a>
           <a class="button button-ghost" href="translator.html">Open Code Translator</a>
         </div>
+        <section class="security-panel" aria-labelledby="securityTitle">
+          <h3 id="securityTitle">Account security</h3>
+          <p class="auth-copy" id="mfaStatus">Authenticator MFA is not enabled.</p>
+          <form class="auth-form" id="mfaSetupStartForm">
+            <label class="field-label" for="mfaSetupPassword">Confirm your current password to set up MFA</label>
+            <input class="auth-input" id="mfaSetupPassword" type="password" autocomplete="current-password" minlength="12" maxlength="128" required>
+            <button class="button button-subtle" type="submit">Set up authenticator</button>
+          </form>
+          <div id="mfaSetupPanel" hidden>
+            <p class="auth-hint">Add this key to an authenticator app, then enter the six-digit code it displays. Keep the key private.</p>
+            <code class="secret-code" id="mfaSecret"></code>
+            <form class="auth-form" id="mfaEnableForm">
+              <label class="field-label" for="mfaEnableCode">Verification code</label>
+              <input class="auth-input" id="mfaEnableCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required>
+              <button class="button button-primary" type="submit">Enable MFA</button>
+            </form>
+          </div>
+          <div id="mfaBackupPanel" hidden>
+            <p class="auth-hint">Save these recovery codes somewhere private. Each code works once. They will not be shown again.</p>
+            <pre class="backup-codes" id="mfaBackupCodes"></pre>
+          </div>
+          <form class="auth-form" id="mfaDisableForm" hidden>
+            <label class="field-label" for="mfaDisablePassword">Current password</label>
+            <input class="auth-input" id="mfaDisablePassword" type="password" autocomplete="current-password" minlength="12" maxlength="128" required>
+            <label class="field-label" for="mfaDisableCode">Authenticator or unused recovery code</label>
+            <input class="auth-input" id="mfaDisableCode" autocomplete="one-time-code" maxlength="40" required>
+            <button class="button button-subtle" type="submit">Disable MFA</button>
+          </form>
+          <p class="auth-message" id="securityMessage" role="status" aria-live="polite"></p>
+        </section>
         <p class="auth-message" id="accountMessage" role="status" aria-live="polite"></p>
         <button class="button button-subtle" id="signOut" type="button">Sign out</button>
-        <p class="auth-footnote">Project saving and account settings will be added in a later platform phase.</p>
+        <p class="auth-footnote">Authenticator MFA is required at every sign-in after it is enabled. Recovery codes are one-time use.</p>
       </div>
     </section>
   </main>
