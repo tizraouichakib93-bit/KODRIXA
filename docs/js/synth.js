@@ -30,6 +30,12 @@ window.KX = window.KX || {};
     import: (mod) => ({ t: 'import', mod })
   };
 
+  /* Loop bounds are source strings: fold integer literals, otherwise emit the arithmetic. */
+  const shift = (x, d) => /^-?\d+$/.test(x) ? String(Number(x) + d) : x + (d > 0 ? ' + ' : ' - ') + Math.abs(d);
+
+  /* Lists that start empty and grow need a resizable type in Java and C#. */
+  let GROWABLE = new Set();
+
   /* ---------- per-language emission profiles ---------- */
   const P = {};
   function brace(id, o) { P[id] = Object.assign({ family: 'brace', end: ';', comment: '//', boolT: 'true', boolF: 'false', needsMain: false }, o); }
@@ -59,7 +65,7 @@ window.KX = window.KX || {};
     index: (l, o, i) => o + '[' + i + ']',
     call: (l, n, a) => ({ len: a[0] + '_len', abs: 'abs(' + a[0] + ')', sqrt: 'sqrt(' + a[0] + ')', rand: 'rand() % ' + (a[0] || '100'), str: a[0], int: a[0] }[n] || n + '(' + a.join(', ') + ')'),
     method: (l, o, n, a) => ({ join: o, upper: o, lower: o, split: o, contains: 'strstr(' + o + ', ' + a[0] + ') != NULL' }[n] || o),
-    top: (body, pre) => ['#include <stdio.h>', '#include <stdlib.h>', '#include <string.h>', '#include <math.h>', '', ...(pre || []), 'int main(void) {', ...body.map((x) => '  ' + x), '  return 0;', '}']
+    top: (body, pre) => { const seed = /\brand\(\)/.test(body.join('\n')); return ['#include <stdio.h>', '#include <stdlib.h>', '#include <string.h>', '#include <math.h>', ...(seed ? ['#include <time.h>'] : []), '', ...(pre || []), 'int main(void) {', ...(seed ? ['  srand((unsigned) time(NULL));'] : []), ...body.map((x) => '  ' + x), '  return 0;', '}']; }
   });
   brace('cpp', {
     needsMain: true,
@@ -73,9 +79,9 @@ window.KX = window.KX || {};
     whileH: (l, c) => 'while (' + c + ')', ifH: (l, c) => 'if (' + c + ')',
     list: (l, items) => 'std::vector<int>{' + items.join(', ') + '}',
     index: (l, o, i) => o + '[' + i + ']',
-    call: (l, n, a) => ({ len: a[0] + '.size()', abs: 'std::abs(' + a[0] + ')', sqrt: 'std::sqrt(' + a[0] + ')', rand: 'std::rand() % ' + (a[0] || '100'), str: 'std::to_string(' + a[0] + ')', int: a[0] }[n] || 'std::' + n + '(' + a.join(', ') + ')'),
+    call: (l, n, a) => ({ len: a[0] + '.size()', abs: 'std::abs(' + a[0] + ')', sqrt: 'std::sqrt(' + a[0] + ')', rand: 'std::rand() % ' + (a[0] || '100'), str: 'std::to_string(' + a[0] + ')', int: a[0] }[n] || n + '(' + a.join(', ') + ')'),
     method: (l, o, n, a) => ({ append: o + '.push_back(' + a[0] + ')', push: o + '.push_back(' + a[0] + ')', sort: 'std::sort(' + o + '.begin(), ' + o + '.end())', reverse: 'std::reverse(' + o + '.begin(), ' + o + '.end())', join: o, upper: o, lower: o, split: o, contains: 'std::find(' + o + '.begin(), ' + o + '.end(), ' + a[0] + ') != ' + o + '.end()' }[n] || o),
-    top: (body, pre) => ['#include <iostream>', '#include <vector>', '#include <string>', '#include <algorithm>', '#include <cmath>', '', ...(pre || []), 'int main() {', ...body.map((x) => '  ' + x), '  return 0;', '}']
+    top: (body, pre) => { const seed = /std::rand\(\)/.test(body.join('\n')); return ['#include <iostream>', '#include <vector>', '#include <string>', '#include <algorithm>', '#include <cmath>', ...(seed ? ['#include <cstdlib>', '#include <ctime>'] : []), '', ...(pre || []), 'int main() {', ...(seed ? ['  std::srand(static_cast<unsigned>(std::time(nullptr)));'] : []), ...body.map((x) => '  ' + x), '  return 0;', '}']; }
   });
   function jsvm(id, ts) {
     brace(id, {
@@ -83,14 +89,14 @@ window.KX = window.KX || {};
       param: (p) => p.name + (ts ? ': ' + (typeFor(id, p.type) || 'any') : ''),
       funcSig: (l, n, ps, ret) => 'function ' + n + '(' + ps.map((p) => P[id].param(p)).join(', ') + ')' + (ts && ret !== 'auto' ? ': ' + (typeFor(id, ret) || 'void') : ''),
       print: (l, args) => 'console.log(' + args.map((a) => a.src).join(', ') + ')',
-      input: (l, n, prompt) => ['let ' + n + ' = prompt(' + q(prompt) + ')'],
+      input: (l, n, prompt) => ['// prompt() works in a browser, not in Node.js', 'let ' + n + ' = prompt(' + q(prompt) + ')' + (ts ? ' ?? ""' : '')],
       forRange: (l, v, s, e, st) => 'for (let ' + v + ' = ' + s + '; ' + v + (st > 0 ? ' < ' : ' > ') + e + '; ' + v + (st > 0 ? ' += ' : ' -= ') + Math.abs(st) + ')',
       foreach: (l, v, le) => 'for (const ' + v + ' of ' + le.src + ')',
       whileH: (l, c) => 'while (' + c + ')', ifH: (l, c) => 'if (' + c + ')',
       list: (l, items) => '[' + items.join(', ') + ']',
       index: (l, o, i) => o + '[' + i + ']',
       call: (l, n, a) => ({ len: a[0] + '.length', abs: 'Math.abs(' + a[0] + ')', sqrt: 'Math.sqrt(' + a[0] + ')', rand: 'Math.floor(Math.random() * ' + (a[0] || '100') + ')', str: 'String(' + a[0] + ')', int: 'parseInt(' + a[0] + ', 10)' }[n] || n + '(' + a.join(', ') + ')'),
-      method: (l, o, n, a) => ({ append: o + '.push(' + a[0] + ')', push: o + '.push(' + a[0] + ')', sort: o + '.sort((a, b) => a - b)', reverse: o + '.reverse()', join: o + '.join(' + (a[0] || q(' ')) + ')', upper: o + '.toUpperCase()', lower: o + '.toLowerCase()', split: o + '.split(' + (a[0] || q(' ')) + ')', contains: o + '.includes(' + a[0] + ')' }[n] || o),
+      method: (l, o, n, a) => ({ append: o + '.push(' + a[0] + ')', push: o + '.push(' + a[0] + ')', sort: o + (ts ? '.sort((a: number, b: number) => a - b)' : '.sort((a, b) => a - b)'), reverse: o + '.reverse()', join: o + '.join(' + (a[0] || q(' ')) + ')', upper: o + '.toUpperCase()', lower: o + '.toLowerCase()', split: o + '.split(' + (a[0] || q(' ')) + ')', contains: o + '.includes(' + a[0] + ')' }[n] || o),
       top: (body) => body
     });
   }
@@ -101,15 +107,15 @@ window.KX = window.KX || {};
     param: (p) => (typeFor('java', p.type) || 'int') + ' ' + p.name,
     funcSig: (l, n, ps, ret) => 'static ' + (ret === 'auto' ? 'void' : (typeFor('java', ret) || 'int')) + ' ' + n + '(' + ps.map((p) => P.java.param(p)).join(', ') + ')',
     print: (l, args) => 'System.out.println(' + args.map((a) => a.src).join(' + " " + ') + ')',
-    input: (l, n, prompt) => ['System.out.print(' + q(prompt) + ')', 'String ' + n + ' = new java.util.Scanner(System.in).nextLine()'],
+    input: (l, n, prompt) => ['System.out.print(' + q(prompt) + ')', 'String ' + n + ' = scanner.nextLine()'],
     forRange: (l, v, s, e, st) => 'for (int ' + v + ' = ' + s + '; ' + v + (st > 0 ? ' < ' : ' > ') + e + '; ' + v + (st > 0 ? ' += ' : ' -= ') + Math.abs(st) + ')',
     foreach: (l, v, le) => 'for (int ' + v + ' : ' + le.src + ')',
     whileH: (l, c) => 'while (' + c + ')', ifH: (l, c) => 'if (' + c + ')',
     list: (l, items) => 'new int[]{' + items.join(', ') + '}',
     index: (l, o, i) => o + '[' + i + ']',
-    call: (l, n, a) => ({ len: a[0] + '.length', abs: 'Math.abs(' + a[0] + ')', sqrt: 'Math.sqrt(' + a[0] + ')', rand: '(int)(Math.random() * ' + (a[0] || '100') + ')', str: 'String.valueOf(' + a[0] + ')', int: 'Integer.parseInt(' + a[0] + ')' }[n] || n + '(' + a.join(', ') + ')'),
-    method: (l, o, n, a) => ({ sort: 'java.util.Arrays.sort(' + o + ')', reverse: 'for (int i = 0, j = ' + o + '.length - 1; i < j; i++, j--) { int t = ' + o + '[i]; ' + o + '[i] = ' + o + '[j]; ' + o + '[j] = t; }', join: 'String.join(" ", ' + o + ')', upper: o + '.toUpperCase()', lower: o + '.toLowerCase()', split: o + '.split(" ")', contains: o + '.contains(' + a[0] + ')' }[n] || o),
-    top: (body, pre) => ['public class Main {', ...(pre || []).map((x) => x ? '  ' + x : ''), '  public static void main(String[] args) {', ...body.map((x) => '    ' + x), '  }', '}']
+    call: (l, n, a) => ({ len: a[0] + (GROWABLE.has(a[0]) ? '.size()' : '.length'), abs: 'Math.abs(' + a[0] + ')', sqrt: 'Math.sqrt(' + a[0] + ')', rand: '(int)(Math.random() * ' + (a[0] || '100') + ')', str: 'String.valueOf(' + a[0] + ')', int: 'Integer.parseInt(' + a[0] + ')' }[n] || n + '(' + a.join(', ') + ')'),
+    method: (l, o, n, a) => ({ append: o + '.add(' + a[0] + ')', push: o + '.add(' + a[0] + ')', sort: 'java.util.Arrays.sort(' + o + ')', reverse: 'for (int i = 0, j = ' + o + '.length - 1; i < j; i++, j--) { int t = ' + o + '[i]; ' + o + '[i] = ' + o + '[j]; ' + o + '[j] = t; }', join: 'String.join(" ", ' + o + ')', upper: o + '.toUpperCase()', lower: o + '.toLowerCase()', split: o + '.split(" ")', contains: o + '.contains(' + a[0] + ')' }[n] || o),
+    top: (body, pre) => ['public class Main {', ...(pre || []).map((x) => x ? '  ' + x : ''), '  public static void main(String[] args) {', ...(body.some((x) => x.includes('scanner.nextLine()')) ? ['    java.util.Scanner scanner = new java.util.Scanner(System.in);'] : []), ...body.map((x) => '    ' + x), '  }', '}']
   });
   brace('csharp', {
     needsMain: true,
@@ -123,8 +129,8 @@ window.KX = window.KX || {};
     whileH: (l, c) => 'while (' + c + ')', ifH: (l, c) => 'if (' + c + ')',
     list: (l, items) => 'new int[]{' + items.join(', ') + '}',
     index: (l, o, i) => o + '[' + i + ']',
-    call: (l, n, a) => ({ len: a[0] + '.Length', abs: 'Math.Abs(' + a[0] + ')', sqrt: 'Math.Sqrt(' + a[0] + ')', rand: 'new Random().Next(' + (a[0] || '100') + ')', str: a[0] + '.ToString()', int: 'int.Parse(' + a[0] + ')' }[n] || n + '(' + a.join(', ') + ')'),
-    method: (l, o, n, a) => ({ sort: 'Array.Sort(' + o + ')', reverse: 'Array.Reverse(' + o + ')', join: 'string.Join(" ", ' + o + ')', upper: o + '.ToUpper()', lower: o + '.ToLower()', split: o + '.Split(\' \')', contains: o + '.Contains(' + a[0] + ')' }[n] || o),
+    call: (l, n, a) => ({ len: a[0] + (GROWABLE.has(a[0]) ? '.Count' : '.Length'), abs: 'Math.Abs(' + a[0] + ')', sqrt: 'Math.Sqrt(' + a[0] + ')', rand: 'new Random().Next(' + (a[0] || '100') + ')', str: a[0] + '.ToString()', int: 'int.Parse(' + a[0] + ')' }[n] || n + '(' + a.join(', ') + ')'),
+    method: (l, o, n, a) => ({ append: o + '.Add(' + a[0] + ')', push: o + '.Add(' + a[0] + ')', sort: 'Array.Sort(' + o + ')', reverse: 'Array.Reverse(' + o + ')', join: 'string.Join(" ", ' + o + ')', upper: o + '.ToUpper()', lower: o + '.ToLower()', split: o + '.Split(\' \')', contains: o + '.Contains(' + a[0] + ')' }[n] || o),
     top: (body, pre) => ['using System;', '', 'class Program {', ...(pre || []).map((x) => x ? '  ' + x : ''), '  static void Main() {', ...body.map((x) => '    ' + x), '  }', '}']
   });
   brace('go', {
@@ -139,7 +145,7 @@ window.KX = window.KX || {};
     whileH: (l, c) => 'for ' + c, ifH: (l, c) => 'if ' + c,
     list: (l, items) => '[]int{' + items.join(', ') + '}',
     index: (l, o, i) => o + '[' + i + ']',
-    call: (l, n, a) => ({ len: 'len(' + a[0] + ')', abs: 'math.Abs(' + a[0] + ')', sqrt: 'math.Sqrt(' + a[0] + ')', rand: 'rand.Intn(' + (a[0] || '100') + ')', str: 'strconv.Itoa(' + a[0] + ')', int: 'strconv.Atoi(' + a[0] + ')' }[n] || n + '(' + a.join(', ') + ')'),
+    call: (l, n, a) => ({ len: 'len(' + a[0] + ')', abs: 'math.Abs(' + a[0] + ')', sqrt: 'math.Sqrt(' + a[0] + ')', rand: 'rand.Intn(' + (a[0] || '100') + ')', str: 'strconv.Itoa(' + a[0] + ')', int: 'func() int { v, _ := strconv.Atoi(' + a[0] + '); return v }()' }[n] || n + '(' + a.join(', ') + ')'),
     method: (l, o, n, a) => ({ append: o + ' = append(' + o + ', ' + a[0] + ')', push: o + ' = append(' + o + ', ' + a[0] + ')', sort: 'sort.Ints(' + o + ')', reverse: 'sort.Sort(sort.Reverse(sort.IntSlice(' + o + ')))', join: 'strings.Join(' + o + ', " ")', upper: 'strings.ToUpper(' + o + ')', lower: 'strings.ToLower(' + o + ')', split: 'strings.Split(' + o + ', " ")', contains: 'strings.Contains(' + o + ', ' + a[0] + ')' }[n] || o),
     top: (body, pre) => {
       const all = (pre || []).concat(body).join('\n');
@@ -159,12 +165,12 @@ window.KX = window.KX || {};
     funcSig: (l, n, ps, ret) => 'fn ' + n + '(' + ps.map((p) => P.rust.param(p)).join(', ') + ')' + (ret !== 'auto' ? ' -> ' + (typeFor('rust', ret) || 'i32') : ''),
     print: (l, args) => 'println!("' + args.map(() => '{}').join(' ') + '", ' + args.map((a) => a.src).join(', ') + ')',
     input: (l, n, prompt) => ['println!("' + prompt.replace(/"/g, '') + '");', 'let mut ' + n + ' = String::new();', 'std::io::stdin().read_line(&mut ' + n + ').unwrap();', 'let ' + n + ' = ' + n + '.trim().to_string();'],
-    forRange: (l, v, s, e, st) => st < 0 ? 'for ' + v + ' in (' + (e + 1) + '..' + (s + 1) + ').rev()' : st > 1 ? 'for ' + v + ' in (' + s + '..' + e + ').step_by(' + st + ')' : 'for ' + v + ' in (' + s + '..' + e + ')',
-    foreach: (l, v, le) => 'for ' + v + ' in &' + le.src,
+    forRange: (l, v, s, e, st) => st < 0 ? 'for ' + v + ' in (' + shift(e, 1) + '..' + shift(s, 1) + ').rev()' : st > 1 ? 'for ' + v + ' in (' + s + '..' + e + ').step_by(' + st + ')' : 'for ' + v + ' in (' + s + '..' + e + ')',
+    foreach: (l, v, le) => 'for &' + v + ' in &' + le.src,
     whileH: (l, c) => 'while ' + c, ifH: (l, c) => 'if ' + c,
     list: (l, items) => 'vec![' + items.join(', ') + ']',
     index: (l, o, i) => o + '[' + i + ']',
-    call: (l, n, a) => ({ len: a[0] + '.len()', abs: a[0] + '.abs()', sqrt: '(' + a[0] + ' as f64).sqrt()', rand: 'rand::random::<u32>() % ' + (a[0] || '100'), str: a[0] + '.to_string()', int: a[0] + '.parse::<i32>().unwrap()' }[n] || n + '(' + a.join(', ') + ')'),
+    call: (l, n, a) => ({ len: a[0] + '.len()', abs: a[0] + '.abs()', sqrt: '(' + a[0] + ' as f64).sqrt()', rand: /\.len\(\)$/.test(a[0] || '') ? '(std::time::UNIX_EPOCH.elapsed().unwrap().subsec_nanos() as usize % ' + a[0] + ')' : '((std::time::UNIX_EPOCH.elapsed().unwrap().subsec_nanos() / 1000) as i32 % ' + (a[0] || '100') + ')', str: a[0] + '.to_string()', int: a[0] + '.parse::<i32>().unwrap()' }[n] || n + '(' + a.join(', ') + ')'),
     method: (l, o, n, a) => ({ append: o + '.push(' + a[0] + ')', push: o + '.push(' + a[0] + ')', sort: o + '.sort()', reverse: o + '.reverse()', join: o + '.join(" ")', upper: o + '.to_uppercase()', lower: o + '.to_lowercase()', split: o + '.split(\' \').collect::<Vec<_>>()', contains: o + '.contains(&' + a[0] + ')' }[n] || o),
     top: (body, pre) => [...(pre || []), 'fn main() {', ...body.map((x) => '    ' + x), '}']
   });
@@ -178,7 +184,7 @@ window.KX = window.KX || {};
     forRange: (l, v, s, e, st) => st !== 1 ? 'for ' + v + ' in stride(from: ' + s + ', to: ' + e + ', by: ' + st + ')' : 'for ' + v + ' in ' + s + '..<' + e,
     foreach: (l, v, le) => 'for ' + v + ' in ' + le.src,
     whileH: (l, c) => 'while ' + c, ifH: (l, c) => 'if ' + c,
-    list: (l, items) => '[' + items.join(', ') + ']',
+    list: (l, items) => items.length ? '[' + items.join(', ') + ']' : '[Int]()',
     index: (l, o, i) => o + '[' + i + ']',
     call: (l, n, a) => ({ len: a[0] + '.count', abs: 'abs(' + a[0] + ')', sqrt: 'sqrt(Double(' + a[0] + '))', rand: 'Int.random(in: 0..<' + (a[0] || '100') + ')', str: 'String(' + a[0] + ')', int: 'Int(' + a[0] + ') ?? 0' }[n] || n + '(' + a.join(', ') + ')'),
     method: (l, o, n, a) => ({ append: o + '.append(' + a[0] + ')', push: o + '.append(' + a[0] + ')', sort: o + '.sort()', reverse: o + '.reverse()', join: o + '.joined(separator: " ")', upper: o + '.uppercased()', lower: o + '.lowercased()', split: o + '.split(separator: " ")', contains: o + '.contains(' + a[0] + ')' }[n] || o),
@@ -194,7 +200,7 @@ window.KX = window.KX || {};
     forRange: (l, v, s, e, st) => 'for (' + v + ' in ' + s + ' until ' + e + (st !== 1 ? ' step ' + st : '') + ')',
     foreach: (l, v, le) => 'for (' + v + ' in ' + le.src + ')',
     whileH: (l, c) => 'while (' + c + ')', ifH: (l, c) => 'if (' + c + ')',
-    list: (l, items) => 'mutableListOf(' + items.join(', ') + ')',
+    list: (l, items) => (items.length ? 'mutableListOf(' : 'mutableListOf<Int>(') + items.join(', ') + ')',
     index: (l, o, i) => o + '[' + i + ']',
     call: (l, n, a) => ({ len: a[0] + '.size', abs: 'kotlin.math.abs(' + a[0] + ')', sqrt: 'kotlin.math.sqrt(' + a[0] + '.toDouble())', rand: '(0 until ' + (a[0] || '100') + ').random()', str: a[0] + '.toString()', int: a[0] + '.toInt()' }[n] || n + '(' + a.join(', ') + ')'),
     method: (l, o, n, a) => ({ append: o + '.add(' + a[0] + ')', push: o + '.add(' + a[0] + ')', sort: o + '.sort()', reverse: o + '.reverse()', join: o + '.joinToString(" ")', upper: o + '.uppercase()', lower: o + '.lowercase()', split: o + '.split(" ")', contains: o + '.contains(' + a[0] + ')' }[n] || o),
@@ -211,7 +217,7 @@ window.KX = window.KX || {};
     whileH: (l, c) => 'while (' + c + ')', ifH: (l, c) => 'if (' + c + ')',
     list: (l, items) => '[' + items.join(', ') + ']',
     index: (l, o, i) => '$' + o + '[' + i + ']',
-    call: (l, n, a) => ({ len: 'count($' + a[0] + ')', abs: 'abs($' + a[0] + ')', sqrt: 'sqrt($' + a[0] + ')', rand: 'rand(0, ' + (a[0] || '100') + ' - 1)', str: 'strval($' + a[0] + ')', int: 'intval($' + a[0] + ')' }[n] || n + '(' + a.map((x) => '$' + x).join(', ') + ')'),
+    call: (l, n, a) => ({ len: 'count($' + a[0] + ')', abs: 'abs($' + a[0] + ')', sqrt: 'sqrt($' + a[0] + ')', rand: 'rand(0, ' + (a[0] || '100') + ' - 1)', str: 'strval($' + a[0] + ')', int: 'intval($' + a[0] + ')' }[n] || n + '(' + a.join(', ') + ')'),
     method: (l, o, n, a) => ({ append: '$' + o + '[] = ' + a[0], push: '$' + o + '[] = ' + a[0], sort: 'sort($' + o + ')', reverse: '$' + o + ' = array_reverse($' + o + ')', join: 'implode(" ", $' + o + ')', upper: 'strtoupper($' + o + ')', lower: 'strtolower($' + o + ')', split: 'explode(" ", $' + o + ')', contains: 'in_array(' + a[0] + ', $' + o + ')' }[n] || '$' + o),
     top: (body) => ['<?php', '', ...body],
     ident: (n) => '$' + n
@@ -245,7 +251,7 @@ window.KX = window.KX || {};
     funcSig: (l, n, ps) => 'def ' + n + '(' + ps.map((p) => p.name).join(', ') + ')',
     print: (l, args) => 'puts ' + args.map((a) => a.src).join(', '),
     input: (l, n, prompt) => ['print ' + q(prompt), n + ' = gets.chomp'],
-    forRange: (l, v, s, e, st) => (st > 0 ? s + '.upto(' + (e - 1) + ')' : s + '.downto(' + (e + 1) + ')') + ' do |' + v + '|',
+    forRange: (l, v, s, e, st) => (st > 0 ? s + '.upto(' + shift(e, -1) + ')' : s + '.downto(' + shift(e, 1) + ')') + ' do |' + v + '|',
     foreach: (l, v, le) => le.src + '.each do |' + v + '|',
     whileH: (l, c) => 'while ' + c, ifH: (l, c) => 'if ' + c,
     list: (l, items) => '[' + items.join(', ') + ']',
@@ -284,7 +290,7 @@ window.KX = window.KX || {};
     const ident = p.ident || ((n) => n);
     switch (node.e) {
       case 'raw': return fixRaw(node.src, lang);
-      case 'lit': return node.kind === 'str' ? q(node.v) : node.kind === 'bool' ? (node.v ? p.boolT : p.boolF) : String(node.v);
+      case 'lit': return node.kind === 'str' ? q(node.v) : node.kind === 'bool' ? (node.v ? p.boolT : p.boolF) : node.kind === 'float' && Number.isInteger(node.v) ? node.v + '.0' : String(node.v);
       case 'id': return ident(node.name);
       case 'bin': {
         const a = expr(node.a, lang), b = expr(node.b, lang);
@@ -314,12 +320,14 @@ window.KX = window.KX || {};
       }
       case 'list': return p.list(lang, node.items.map((x) => expr(x, lang)));
       case 'index': return p.index(lang, expr(node.obj, lang).replace(/^\$/, ''), expr(node.idx, lang));
-      case 'call': return p.call(lang, node.name, node.args.map((x) => expr(x, lang).replace(/^\$/, '')));
+      case 'call': return p.call(lang, node.name, callArgs(node.name, node.args, lang));
       case 'method': return p.method(lang, expr(node.obj, lang).replace(/^\$/, ''), node.name, node.args.map((x) => expr(x, lang)));
       default: return '';
     }
   }
   let FUNC_TYPES = {};
+  const BUILTINS = ['len', 'abs', 'sqrt', 'rand', 'str', 'int'];
+  const callArgs = (name, args, lang) => args.map((x) => BUILTINS.includes(name) ? expr(x, lang).replace(/^\$/, '') : expr(x, lang));
   function exprMeta(node, lang) {
     let kind = 'int';
     if (node.e === 'lit') kind = node.kind;
@@ -342,7 +350,7 @@ window.KX = window.KX || {};
       case 'python': return ['print(" ".join(map(str, ' + o + ')))'];
       case 'ruby': return ['puts ' + o + '.join(" ")'];
       case 'javascript': case 'typescript': return ['console.log(' + o + '.join(" "))'];
-      case 'java': return ['System.out.println(java.util.Arrays.toString(' + o + '));'];
+      case 'java': return ['System.out.println(' + (GROWABLE.has(obj) ? o : 'java.util.Arrays.toString(' + o + ')') + ');'];
       case 'csharp': return ['Console.WriteLine(string.Join(" ", ' + o + '));'];
       case 'cpp': return ['for (auto v : ' + o + ') std::cout << v << " ";', 'std::cout << std::endl;'];
       case 'go': return ['fmt.Println(' + o + ')'];
@@ -379,6 +387,10 @@ window.KX = window.KX || {};
             if (s.expr.items.length === 0) { push('int ' + s.name + '[1024]' + end); push('int ' + s.name + '_len = 0' + end); }
             else { push('int ' + s.name + '[] = ' + e + end); push('int ' + s.name + '_len = ' + s.expr.items.length + end); }
             declared.add(s.name);
+          } else if ((lang === 'java' || lang === 'csharp') && s.expr.e === 'list' && !s.expr.items.length) {
+            GROWABLE.add(s.name);
+            push((lang === 'java' ? 'java.util.List<Integer> ' + s.name + ' = new java.util.ArrayList<>()' : 'var ' + s.name + ' = new System.Collections.Generic.List<int>()') + end);
+            declared.add(s.name);
           } else if (declared.has(s.name)) {
             push((p.ident || ((n) => n))(s.name) + ' = ' + e + end);
           } else {
@@ -388,7 +400,7 @@ window.KX = window.KX || {};
           break;
         }
         case 'print': push(p.print(lang, s.args.map((a) => exprMeta(a, lang))) + end); break;
-        case 'input': p.input(lang, s.name, s.prompt).forEach((ln) => push(ln + end)); declared.add(s.name); break;
+        case 'input': p.input(lang, s.name, s.prompt).forEach((ln) => push(ln.startsWith('//') || ln.endsWith(';') ? ln : ln + end)); declared.add(s.name); break;
         case 'for': {
           const h = p.forRange(lang, s.v, expr(s.start, lang), expr(s.end, lang), s.step);
           if (p.family === 'ruby') { push(h); emitStmts(s.body, lang, depth + 1, out, child([s.v])); push('end'); }
@@ -436,7 +448,7 @@ window.KX = window.KX || {};
           push(p.method(lang, obj, s.name, args) + end);
           break;
         }
-        case 'call': push(p.call(lang, s.name, s.args.map((a) => expr(a, lang).replace(/^\$/, ''))) + end); break;
+        case 'call': push(p.call(lang, s.name, callArgs(s.name, s.args, lang)) + end); break;
         default: break;
       }
     }
@@ -447,6 +459,7 @@ window.KX = window.KX || {};
     if (lang === 'html') return emitHTML(stmts);
     const p = P[lang];
     FUNC_TYPES = {};
+    GROWABLE = new Set();
     stmts.forEach((s) => { if (s.t === 'func') FUNC_TYPES[s.name] = s.ret; });
     /* Languages with a main() wrapper require function definitions at file/class scope,
        never nested inside main — hoist them into the prelude. */

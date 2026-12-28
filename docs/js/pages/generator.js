@@ -48,7 +48,8 @@
         const r = K.generate.run(text, lang);
         if (!r.supported) {
           $('#genRun').disabled = false;
-          K.ui.showError(stateEl, 'The local engine could not compose code from this description. Try adding more detail (numbers, names, steps) — or connect the AI backend for fully open-ended generation.', run);
+          const why = (r.notes && r.notes[0]) || 'The local engine could not compose code from this description.';
+          K.ui.showError(stateEl, why + ' Connect the AI backend for fully open-ended generation.', run);
           return;
         }
         code = r.code; notes = r.notes;
