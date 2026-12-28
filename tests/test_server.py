@@ -276,6 +276,87 @@ class ProviderOutputValidationTests(unittest.TestCase):
         self.assertEqual(server._model_line(2), 2)
 
 
+class StaticPathSecurityTests(unittest.TestCase):
+    def make_handler(self, public_root):
+        handler = object.__new__(server.Handler)
+        handler.directory = str(public_root)
+        return handler
+
+    def test_static_serving_rejects_symlink_to_file_outside_public_root(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = pathlib.Path(temp)
+            public_root = base / "docs"
+            public_root.mkdir()
+            secret = base / "private-secret.txt"
+            secret.write_text("private data", encoding="utf-8")
+            link = public_root / "public-looking.txt"
+            try:
+                link.symlink_to(secret)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest("symlinks are unavailable: " + str(exc))
+
+            target = pathlib.Path(self.make_handler(public_root).translate_path("/public-looking.txt"))
+            self.assertNotEqual(target, secret)
+            self.assertFalse(target.exists())
+            self.assertEqual(target.parent, public_root)
+
+    def test_static_serving_rejects_symlink_to_sensitive_file_inside_public_root(self):
+        with tempfile.TemporaryDirectory() as temp:
+            public_root = pathlib.Path(temp)
+            secret = public_root / ".env"
+            secret.write_text("KODRIXA_API_KEY=not-for-public", encoding="utf-8")
+            (public_root / "public-looking.txt").symlink_to(secret)
+
+            target = pathlib.Path(self.make_handler(public_root).translate_path("/public-looking.txt"))
+            self.assertNotEqual(target, secret)
+            self.assertFalse(target.exists())
+
+    def test_static_serving_allows_normal_files_inside_public_root(self):
+        with tempfile.TemporaryDirectory() as temp:
+            public_root = pathlib.Path(temp)
+            public_file = public_root / "index.html"
+            public_file.write_text("public", encoding="utf-8")
+
+            target = pathlib.Path(self.make_handler(public_root).translate_path("/index.html"))
+            self.assertEqual(target, public_file.resolve())
+
+
+class CookieAndHeaderHardeningTests(unittest.TestCase):
+    class Headers:
+        def __init__(self, values):
+            self.values = values
+
+        def get_all(self, name, default=None):
+            return self.values.get(name, default if default is not None else [])
+
+        def get(self, name, default=None):
+            values = self.values.get(name, [])
+            return values[0] if values else default
+
+    def handler(self, values):
+        result = object.__new__(server.Handler)
+        result.headers = self.Headers(values)
+        return result
+
+    def test_security_cookie_is_rejected_when_duplicated(self):
+        handler = self.handler({"Cookie": ["kx_session=trusted; kx_session=attacker"]})
+        self.assertEqual(handler._cookie("kx_session"), "")
+
+    def test_security_cookie_is_rejected_when_cookie_header_is_duplicated(self):
+        handler = self.handler({"Cookie": ["kx_session=trusted", "kx_session=attacker"]})
+        self.assertEqual(handler._cookie("kx_session"), "")
+
+    def test_single_security_cookie_is_still_readable(self):
+        handler = self.handler({"Cookie": ["kx_session=trusted"]})
+        self.assertEqual(handler._cookie("kx_session"), "trusted")
+
+    def test_duplicate_csrf_headers_are_rejected(self):
+        handler = self.handler({
+            "Cookie": ["kx_csrf=trusted-token"],
+            "X-CSRF-Token": ["trusted-token", "attacker-token"],
+        })
+        self.assertFalse(handler._csrf_ok("trusted-token"))
+
 class OriginSecurityTests(unittest.TestCase):
     def setUp(self):
         self.previous = os.environ.get("KODRIXA_ALLOWED_HOSTS")
