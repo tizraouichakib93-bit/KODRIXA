@@ -72,7 +72,7 @@ Model text is untrusted output. Each operation is normalized to the JSON shape e
 
 - Generation and translation require a non-empty program, except that translation may return an empty program only with an explicit limitation report.
 - Debugger issue line numbers must be within the submitted source.
-- All 15 supported registry entries have dedicated model guidance: C, C++, C#, Java, JavaScript, TypeScript, Go, Rust, Swift, Kotlin, PHP, Python, Ruby, SQL, HTML/CSS, Dart, Scala, R, Lua, Perl, Bash, PowerShell, Elixir, Haskell, Julia, MATLAB, Objective-C, F#, VB.NET and Groovy. Guidance covers language idioms, mutability, runtime conventions and relevant safety expectations.
+- All 15 supported registry entries have dedicated model guidance: C, C++, C#, Java, JavaScript, TypeScript, Go, Rust, Swift, Kotlin, PHP, Python, Ruby, SQL and HTML/CSS. Guidance covers language idioms, mutability, runtime conventions and relevant safety expectations.
 - Provider requests use a lower generation temperature and operation-specific output-token budgets; responses marked as truncated by the provider are rejected instead of being presented as complete programs.
 - Explainer output must account for every non-empty source line, use the corresponding 1-based line number, and quote that source line accurately.
 - Unexpected field types, incomplete explanations and oversized content are rejected rather than displayed as successful results.
