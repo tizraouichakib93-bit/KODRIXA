@@ -40,6 +40,36 @@ test("the local generator returns non-empty output for every registered language
   }
 });
 
+test("mutable Fibonacci variables use mutable declarations in every imperative language", () => {
+  const declarations = {
+    c: /int a = 0;/,
+    cpp: /int a = 0;/,
+    csharp: /int a = 0;/,
+    java: /int a = 0;/,
+    javascript: /let a = 0/,
+    typescript: /let a: number = 0/,
+    go: /a := 0/,
+    rust: /let mut a = 0/,
+    swift: /var a = 0/,
+    kotlin: /var a = 0/,
+    php: /\\$a = 0;/,
+    python: /a = 0/,
+    ruby: /a = 0/
+  };
+  for (const [language, declaration] of Object.entries(declarations)) {
+    const result = K.generate.run("fibonacci sequence 5", language);
+    assert.equal(result.supported, true, language);
+    assert.match(result.code, declaration, language + " should declare mutable state correctly");
+    const assignment = language === "php" ? /\\$a = \\$b;/ : /\\ba = b[;\\n]/;
+    assert.match(result.code, assignment, language + " should reassign the existing variable");
+    if (language === "javascript" || language === "typescript") {
+      assert.doesNotMatch(result.code, /const a = 0/);
+    } else if (language === "swift" || language === "kotlin") {
+      assert.doesNotMatch(result.code, /val a = 0|let a = 0/);
+    }
+  }
+});
+
 test("mutable Fibonacci state is reassigned rather than redeclared as constants", () => {
   const result = K.generate.run("fibonacci sequence 5", "javascript");
   assert.equal(result.supported, true);
