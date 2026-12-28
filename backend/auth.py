@@ -102,7 +102,7 @@ class AuthStore:
         if not isinstance(email, str) or not isinstance(password, str):
             return None
         email = email.strip().lower()
-        with self._connect() as db:
+        with self._db() as db:
             row = db.execute("SELECT id,email,password_hash,password_salt FROM users WHERE email=?",
                              (email,)).fetchone()
         if row is None or len(password) > 128:
@@ -116,7 +116,7 @@ class AuthStore:
         token = secrets.token_urlsafe(32)
         csrf = secrets.token_urlsafe(32)
         now = int(time.time())
-        with self._connect() as db:
+        with self._db() as db:
             db.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
             db.execute(
                 "INSERT INTO sessions(token_hash,user_id,csrf_token,expires_at,created_at) VALUES(?,?,?,?,?)",
@@ -128,7 +128,7 @@ class AuthStore:
         if not token or len(token) > 256:
             return None
         digest = hashlib.sha256(token.encode()).hexdigest()
-        with self._connect() as db:
+        with self._db() as db:
             row = db.execute(
                 "SELECT users.id,users.email,sessions.csrf_token,sessions.expires_at "
                 "FROM sessions JOIN users ON users.id=sessions.user_id "
@@ -143,5 +143,5 @@ class AuthStore:
     def delete_session(self, token):
         if token:
             digest = hashlib.sha256(token.encode()).hexdigest()
-            with self._connect() as db:
+            with self._db() as db:
                 db.execute("DELETE FROM sessions WHERE token_hash=?", (digest,))
