@@ -49,6 +49,25 @@ AUTH_DB = os.environ.get("KODRIXA_DB_PATH", os.path.join(os.path.dirname(__file_
 AUTH = AuthStore(AUTH_DB)
 OPS = ("generate", "translate", "debug", "explain")
 
+LANGUAGE_GUIDANCE = {
+    "c": "Use standard C (C11-compatible) unless a different version is requested. Include required headers and a complete main function for standalone programs. Check return values, validate input conversions, avoid gets and unsafe buffer handling, and release owned resources on every path.",
+    "cpp": "Use modern standard C++ (C++17-compatible) unless a version is requested. Prefer standard-library containers and RAII over manual memory management, include required headers, avoid raw owning pointers, and provide a complete main function for standalone programs.",
+    "csharp": "Use modern C# with explicit types where they improve clarity, nullable-aware checks, safe resource disposal with using, and a clear entry point for standalone applications. Do not assume a web or Unity framework unless requested.",
+    "java": "Use a complete public class and main method for standalone console programs. Choose appropriate Java types and collections, handle checked exceptions deliberately, and do not rely on preview language features or undeclared dependencies.",
+    "javascript": "Choose browser or Node.js APIs from the request context; do not mix the environments accidentally. Use let for reassigned values and const only for bindings that are never reassigned. Handle Promise rejections and validate external input.",
+    "typescript": "Use explicit useful types, interfaces or type aliases where they clarify the data model. Avoid any unless unavoidable, narrow unknown safely, and do not assume Node.js or browser globals unless the request establishes the runtime.",
+    "go": "Use idiomatic Go, include package main and func main for standalone programs, declare imports, check returned errors instead of discarding them, and avoid unnecessary global state.",
+    "rust": "Use stable Rust and idiomatic ownership/borrowing. Prefer Result and Option with explicit error handling over unwrap/expect for user-controlled or fallible operations; include imports and a complete main when a standalone program is requested.",
+    "swift": "Use modern Swift, choose let only for values never reassigned and var for mutable values, handle optionals with guard/if let rather than force unwraps, and include a suitable entry point for standalone examples.",
+    "kotlin": "Use idiomatic Kotlin, prefer val for immutable bindings and var when reassignment is needed, handle nullable values explicitly, and avoid !! for external or uncertain data. Include a main function for standalone console programs.",
+    "php": "Use modern PHP 8 syntax, include <?php and declare(strict_types=1) for standalone files where appropriate, validate input, use prepared statements for database values, and escape untrusted data when generating HTML.",
+    "python": "Use idiomatic Python 3, meaningful names, functions for separable responsibilities, context managers for files/resources, and explicit handling of ValueError/IOError where relevant. Add type hints when they clarify a non-trivial interface.",
+    "ruby": "Use idiomatic modern Ruby, handle nil and failed conversions explicitly, use blocks and standard-library methods appropriately, and avoid unnecessary class or global state for small programs.",
+    "sql": "Use portable SQL where possible and state the target dialect when dialect-specific syntax is necessary. Never concatenate untrusted values into SQL; use parameter placeholders in application-facing examples. Make keys, constraints, transactions and NULL behavior explicit when relevant.",
+    "html": "Return a complete semantic HTML5 document when a page is requested. Include accessible labels, headings, keyboard-friendly controls, responsive viewport metadata and escaped/untrusted text handling. Put CSS in a style block or clearly named stylesheet; add JavaScript only when the requested interaction requires it."
+}
+
+
 SYSTEM_PROMPTS = {
     "generate": (
         "You are KODRIXA's code generator. Given a natural-language description and a target "
@@ -86,6 +105,22 @@ SYSTEM_PROMPTS = {
 }
 
 
+def build_system_prompt(op, payload):
+    """Add concrete target/source-language conventions to the operation prompt."""
+    if op == "translate":
+        source = payload.get("from", "unknown")
+        target = payload.get("to", "unknown")
+        return (
+            SYSTEM_PROMPTS[op]
+            + "\\nSOURCE LANGUAGE (" + source + "): " + LANGUAGE_GUIDANCE.get(source, "Preserve source semantics.")
+            + "\\nTARGET LANGUAGE (" + target + "): " + LANGUAGE_GUIDANCE.get(target, "Use idiomatic standard syntax and required imports.")
+            + "\\nTranslate the entire supplied program, not just a representative fragment. Preserve input/output behavior, loop bounds, numeric precision, null/error behavior and mutability. If a library feature has no equivalent, report it rather than inventing an API."
+        )
+    language = payload.get("language", "unknown")
+    guidance = LANGUAGE_GUIDANCE.get(language, "Use idiomatic standard syntax and required imports.")
+    return SYSTEM_PROMPTS[op] + "\\nLANGUAGE-SPECIFIC REQUIREMENTS (" + language + "): " + guidance
+
+
 def configured():
     return bool(os.environ.get("KODRIXA_API_KEY", "").strip())
 
@@ -121,11 +156,13 @@ def call_provider(op, payload):
     if not parsed_base.hostname or (parsed_base.scheme != "https" and not local_http) or parsed_base.username or parsed_base.password or parsed_base.query or parsed_base.fragment:
         raise ValueError("KODRIXA_API_BASE must be an HTTPS URL (HTTP is allowed only for localhost).")
     user_content = json.dumps(payload, ensure_ascii=False)
+    output_tokens = {"generate": 6000, "translate": 8000, "debug": 8000, "explain": 12000}[op]
     body = json.dumps({
         "model": model,
-        "temperature": 0.2,
+        "temperature": 0.1,
+        "max_tokens": output_tokens,
         "messages": [
-            {"role": "system", "content": SYSTEM_PROMPTS[op]},
+            {"role": "system", "content": build_system_prompt(op, payload)},
             {"role": "user", "content": user_content},
         ],
     }).encode("utf-8")
@@ -153,6 +190,11 @@ def call_provider(op, payload):
     choices = data.get("choices") if isinstance(data, dict) else None
     if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
         raise ValueError("The AI provider response is missing a completion.")
+    finish_reason = choices[0].get("finish_reason")
+    if finish_reason == "length":
+        raise ValueError("The AI provider truncated its response at the output-token limit.")
+    if finish_reason == "content_filter":
+        raise ValueError("The AI provider filtered the requested output.")
     message = choices[0].get("message")
     content = message.get("content") if isinstance(message, dict) else None
     if not isinstance(content, str) or not content.strip():
