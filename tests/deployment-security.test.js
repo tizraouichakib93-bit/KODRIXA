@@ -28,6 +28,10 @@ test("only the HTTPS edge publishes public host ports", () => {
   assert.match(caddy, /"80:80"/);
   assert.match(caddy, /"443:443"/);
   assert.match(caddy, /"443:443\/udp"/);
+  assert.match(caddy, /user: "10001:10001"/);
+  assert.match(caddy, /read_only: true/);
+  assert.match(caddy, /cap_add:[\s\S]*- NET_BIND_SERVICE/);
+  assert.match(compose, /chown -R 10001:10001[\s\S]*caddy-data \/caddy-config/);
 });
 
 test("Redis uses a private ACL file and only the commands needed by the limiter", () => {
