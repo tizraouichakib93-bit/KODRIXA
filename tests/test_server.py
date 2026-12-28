@@ -48,6 +48,35 @@ class PayloadValidationTests(unittest.TestCase):
                 "description": "Print hello", "language": "python", "admin": True
             })
 
+    def test_auth_payloads_reject_unknown_fields_and_require_exact_contracts(self):
+        for route in ("/api/auth/register", "/api/auth/login"):
+            with self.subTest(route=route):
+                with self.assertRaisesRegex(ValueError, "Unexpected field"):
+                    server.validate_auth_payload(route, {
+                        "email": "user@example.com", "password": "StrongPassword123",
+                        "role": "admin",
+                    })
+                with self.assertRaisesRegex(ValueError, "Missing or invalid field"):
+                    server.validate_auth_payload(route, {"email": "user@example.com"})
+        with self.assertRaisesRegex(ValueError, "Unexpected field"):
+            server.validate_auth_payload("/api/auth/logout", {"force": True})
+        server.validate_auth_payload("/api/auth/logout", {})
+
+    def test_bounded_http_server_declares_concurrency_and_backlog_limits(self):
+        self.assertEqual(server.BoundedThreadingHTTPServer.request_queue_size, 64)
+        self.assertEqual(server.MAX_CONCURRENT_REQUESTS, 64)
+        self.assertEqual(server.CLIENT_SOCKET_TIMEOUT, 10)
+
+    def test_account_rate_limit_is_shared_across_different_client_ips(self):
+        with server.RATE_LOCK:
+            server.RATE_BUCKETS.clear()
+        first = object.__new__(server.Handler)
+        first.client_address = ("192.0.2.10", 1000)
+        second = object.__new__(server.Handler)
+        second.client_address = ("198.51.100.20", 2000)
+        self.assertFalse(first._rate_limited("account-ai", limit=1, identity="user:42"))
+        self.assertTrue(second._rate_limited("account-ai", limit=1, identity="user:42"))
+
     def test_auth_database_cannot_be_placed_under_public_docs_root(self):
         public_path = pathlib.Path(server.ROOT) / "exposed.sqlite3"
         with self.assertRaisesRegex(RuntimeError, "outside the public docs"):
@@ -290,7 +319,11 @@ class AuthenticationRouteIntegrationTests(unittest.TestCase):
         raw = response.read()
         response_headers = response.getheaders()
         connection.close()
-        data = json.loads(raw.decode("utf-8")) if raw else {}
+        content_type = response.getheader("Content-Type", "")
+        if raw and "application/json" in content_type.lower():
+            data = json.loads(raw.decode("utf-8"))
+        else:
+            data = raw.decode("utf-8", errors="replace") if raw else {}
         return response.status, data, response_headers
 
     @staticmethod
@@ -355,6 +388,16 @@ class AuthenticationRouteIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(status, 403)
 
+
+    def test_static_assets_have_bounded_cache_policy_and_html_revalidates(self):
+        status, _, headers = self.request("GET", "/styles.css")
+        values = {name.lower(): value for name, value in headers}
+        self.assertEqual(status, 200)
+        self.assertEqual(values.get("cache-control"), "public, max-age=3600")
+        status, _, headers = self.request("GET", "/index.html")
+        values = {name.lower(): value for name, value in headers}
+        self.assertEqual(status, 200)
+        self.assertEqual(values.get("cache-control"), "no-cache")
 
     def test_security_headers_and_https_only_hsts(self):
         status, _, headers = self.request("GET", "/api/health")

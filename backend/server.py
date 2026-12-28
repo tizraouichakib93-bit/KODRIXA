@@ -45,7 +45,11 @@ AUTH_LOGIN_RATE_LIMIT = 5
 AUTH_LOGIN_RATE_WINDOW = 15 * 60
 AUTH_REGISTER_RATE_LIMIT = 3
 AUTH_REGISTER_RATE_WINDOW = 60 * 60
+AI_USER_RATE_LIMIT = 20
+AI_USER_RATE_WINDOW = 60
 MAX_RATE_BUCKETS = 5000
+MAX_CONCURRENT_REQUESTS = 64
+CLIENT_SOCKET_TIMEOUT = 10
 RATE_BUCKETS = defaultdict(deque)
 RATE_LOCK = threading.Lock()
 MAX_PROVIDER_RESPONSE_BYTES = 512 * 1024
@@ -355,6 +359,21 @@ SUPPORTED_LANGUAGES = {
 }
 
 
+def validate_auth_payload(path, payload):
+    """Reject unknown auth fields so endpoints have a deliberately small contract."""
+    expected = {
+        "/api/auth/register": {"email", "password"},
+        "/api/auth/login": {"email", "password"},
+        "/api/auth/logout": set(),
+    }[path]
+    unexpected = set(payload) - expected
+    if unexpected:
+        raise ValueError("Unexpected field: " + sorted(unexpected)[0])
+    missing = expected - set(payload)
+    if missing:
+        raise ValueError("Missing or invalid field: " + sorted(missing)[0])
+
+
 def validate_payload(op, payload):
     """Validate and bound user-controlled fields before spending provider tokens."""
     required = {
@@ -379,6 +398,47 @@ def validate_payload(op, payload):
             raise ValueError("Unsupported programming language.")
     if op == "translate" and payload["from"] == payload["to"]:
         raise ValueError("Source and target languages must be different.")
+
+class BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    """Bound concurrent client threads and idle/header read time per socket."""
+
+    request_queue_size = 64
+    daemon_threads = True
+    block_on_close = False
+
+    def __init__(self, *args, **kwargs):
+        self._request_slots = threading.BoundedSemaphore(MAX_CONCURRENT_REQUESTS)
+        super().__init__(*args, **kwargs)
+
+    def get_request(self):
+        request, client_address = super().get_request()
+        request.settimeout(CLIENT_SOCKET_TIMEOUT)
+        return request, client_address
+
+    def process_request(self, request, client_address):
+        if not self._request_slots.acquire(blocking=False):
+            try:
+                request.sendall(
+                    b"HTTP/1.1 503 Service Unavailable\r\n"
+                    b"Connection: close\r\nContent-Length: 0\r\n"
+                    b"Retry-After: 5\r\n\r\n"
+                )
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._request_slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._request_slots.release()
+
 
 class Handler(SimpleHTTPRequestHandler):
     server_version = "KODRIXA"
@@ -405,6 +465,12 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Cross-Origin-Opener-Policy", "same-origin")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("X-Permitted-Cross-Domain-Policies", "none")
+        request_path = urlsplit(getattr(self, "path", "")).path.lower()
+        if not request_path.startswith("/api/"):
+            if request_path.endswith(".html") or request_path in ("", "/"):
+                self.send_header("Cache-Control", "no-cache")
+            elif request_path.endswith((".js", ".css", ".woff2", ".svg", ".png", ".webp", ".ico")):
+                self.send_header("Cache-Control", "public, max-age=3600")
         if os.environ.get("KODRIXA_COOKIE_SECURE") == "1":
             self.send_header("Strict-Transport-Security", "max-age=31536000")
         super().end_headers()
@@ -440,9 +506,10 @@ class Handler(SimpleHTTPRequestHandler):
         except ValueError:
             return False
 
-    def _rate_limited(self, scope="api", limit=RATE_LIMIT, window=RATE_WINDOW):
+    def _rate_limited(self, scope="api", limit=RATE_LIMIT, window=RATE_WINDOW, identity=None):
         now = time.monotonic()
-        bucket_key = (self.client_address[0], scope)
+        bucket_identity = identity if identity is not None else self.client_address[0]
+        bucket_key = (str(bucket_identity), scope)
         with RATE_LOCK:
             if bucket_key not in RATE_BUCKETS and len(RATE_BUCKETS) >= MAX_RATE_BUCKETS:
                 oldest = next(iter(RATE_BUCKETS), None)
@@ -603,6 +670,13 @@ class Handler(SimpleHTTPRequestHandler):
             return
 
         if path in auth_routes:
+            try:
+                validate_auth_payload(path, payload)
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, 400)
+                return
+
+        if path in auth_routes:
             if path == "/api/auth/logout":
                 session_token = self._cookie("kx_session")
                 session = AUTH.get_session(session_token)
@@ -637,6 +711,14 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if not self._csrf_ok(session["csrf"]):
             self._send_json({"error": "Security token expired. Refresh the page and try again."}, 403)
+            return
+        if self._rate_limited(
+            "ai-user-" + str(session["user"]["id"]),
+            AI_USER_RATE_LIMIT,
+            AI_USER_RATE_WINDOW,
+            identity="user:" + str(session["user"]["id"]),
+        ):
+            self._send_json({"error": "Your account has reached its AI request limit. Please wait before trying again."}, 429)
             return
         op = path[len("/api/"):]
         if not configured():
@@ -688,7 +770,7 @@ def main():
     host = os.environ.get("KODRIXA_HOST", "127.0.0.1")
     port = int(os.environ.get("KODRIXA_PORT", "8000"))
     validate_runtime_config(host)
-    server = ThreadingHTTPServer((host, port), Handler)
+    server = BoundedThreadingHTTPServer((host, port), Handler)
     state = "LIVE AI configured" if configured() else "DEMO mode (set KODRIXA_API_KEY for live AI)"
     print("KODRIXA serving %s at http://%s:%d  [%s]" % (ROOT, host, port, state))
     print("Provider key is read from the environment and never sent to the browser.")
