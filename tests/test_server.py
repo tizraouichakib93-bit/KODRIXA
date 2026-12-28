@@ -313,6 +313,34 @@ class StaticPathSecurityTests(unittest.TestCase):
             self.assertNotEqual(target, secret)
             self.assertFalse(target.exists())
 
+    def test_static_serving_rejects_directory_index_symlink_escape(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = pathlib.Path(temp)
+            public_root = base / "docs"
+            public_dir = public_root / "landing"
+            public_dir.mkdir(parents=True)
+            secret = base / "private-index.html"
+            secret.write_text("private index", encoding="utf-8")
+            try:
+                (public_dir / "index.html").symlink_to(secret)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest("symlinks are unavailable: " + str(exc))
+
+            target = pathlib.Path(self.make_handler(public_root).translate_path("/landing/"))
+            self.assertNotEqual(target, public_dir)
+            self.assertFalse(target.exists())
+            self.assertEqual(target.parent, public_root)
+
+    def test_static_serving_keeps_directory_with_normal_index_available(self):
+        with tempfile.TemporaryDirectory() as temp:
+            public_root = pathlib.Path(temp)
+            public_dir = public_root / "landing"
+            public_dir.mkdir()
+            (public_dir / "index.html").write_text("public index", encoding="utf-8")
+
+            target = pathlib.Path(self.make_handler(public_root).translate_path("/landing/"))
+            self.assertEqual(target, public_dir.resolve())
+
     def test_static_serving_allows_normal_files_inside_public_root(self):
         with tempfile.TemporaryDirectory() as temp:
             public_root = pathlib.Path(temp)
