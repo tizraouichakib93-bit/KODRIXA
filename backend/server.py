@@ -419,9 +419,9 @@ class BoundedThreadingHTTPServer(ThreadingHTTPServer):
         if not self._request_slots.acquire(blocking=False):
             try:
                 request.sendall(
-                    b"HTTP/1.1 503 Service Unavailable\\r\\n"
-                    b"Connection: close\\r\\nContent-Length: 0\\r\\n"
-                    b"Retry-After: 5\\r\\n\\r\\n"
+                    b"HTTP/1.1 503 Service Unavailable\r\n"
+                    b"Connection: close\r\nContent-Length: 0\r\n"
+                    b"Retry-After: 5\r\n\r\n"
                 )
             except OSError:
                 pass
@@ -506,9 +506,10 @@ class Handler(SimpleHTTPRequestHandler):
         except ValueError:
             return False
 
-    def _rate_limited(self, scope="api", limit=RATE_LIMIT, window=RATE_WINDOW):
+    def _rate_limited(self, scope="api", limit=RATE_LIMIT, window=RATE_WINDOW, identity=None):
         now = time.monotonic()
-        bucket_key = (self.client_address[0], scope)
+        bucket_identity = identity if identity is not None else self.client_address[0]
+        bucket_key = (str(bucket_identity), scope)
         with RATE_LOCK:
             if bucket_key not in RATE_BUCKETS and len(RATE_BUCKETS) >= MAX_RATE_BUCKETS:
                 oldest = next(iter(RATE_BUCKETS), None)
@@ -715,6 +716,7 @@ class Handler(SimpleHTTPRequestHandler):
             "ai-user-" + str(session["user"]["id"]),
             AI_USER_RATE_LIMIT,
             AI_USER_RATE_WINDOW,
+            identity="user:" + str(session["user"]["id"]),
         ):
             self._send_json({"error": "Your account has reached its AI request limit. Please wait before trying again."}, 429)
             return
