@@ -20,7 +20,7 @@ test("the registry exposes exactly the original fifteen languages", () => {
     "c", "python", "javascript", "typescript", "cpp", "csharp", "java", "go",
     "rust", "swift", "kotlin", "ruby", "php", "sql", "html"
   ];
-  assert.deepEqual(K.languages.ids, expected);
+  assert.deepEqual(Array.from(K.languages.ids), expected);
   assert.equal(new Set(K.languages.ids).size, 15);
 });
 
