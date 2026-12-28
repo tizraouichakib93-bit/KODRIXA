@@ -42,7 +42,8 @@
       let code = null, notes = [];
       if (K.api.isLive()) {
         const r = await K.api.call('generate', { description: text, language: lang });
-        code = r.code; notes = ['Source: live AI backend'];
+        code = r.code;
+        notes = ['Source: live AI backend'].concat(Array.isArray(r.notes) ? r.notes : []);
       } else {
         const r = K.generate.run(text, lang);
         if (!r.supported) {
