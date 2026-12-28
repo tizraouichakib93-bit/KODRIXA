@@ -64,8 +64,8 @@ window.KX = window.KX || {};
       S.assign('a', lit(0), 'int'), S.assign('b', lit(1), 'int'),
       S.for('i', lit(0), lit(p.count), 1, [
         S.print(id('a')),
-        S.assign('next', bin('+', id('a'), id('b')), 'int'),
-        S.assign('a', id('b'), 'int'), S.assign('b', id('next'), 'int')
+        S.assign('next_value', bin('+', id('a'), id('b')), 'int'),
+        S.assign('a', id('b'), 'int'), S.assign('b', id('next_value'), 'int')
       ])
     ];
   });
