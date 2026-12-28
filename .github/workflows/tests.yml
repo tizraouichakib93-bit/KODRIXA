@@ -18,6 +18,8 @@ jobs:
           node-version: "22"
       - name: Check frontend JavaScript syntax
         run: find docs/js -type f -name '*.js' -print0 | xargs -0 -n1 node --check
+      - name: Run frontend generation smoke tests
+        run: node --test tests/*.test.js
       - name: Compile backend modules
         run: python -m py_compile backend/*.py
       - name: Run backend and authentication tests
