@@ -580,12 +580,27 @@ class Handler(SimpleHTTPRequestHandler):
         self.wfile.write(body)
 
     def _cookie(self, name):
+        # Cookie duplication can create parser disagreement between this app and
+        # an upstream proxy/browser. Treat ambiguous security cookies as absent.
+        headers = self._header_values("Cookie")
+        if len(headers) != 1:
+            return ""
+        raw_cookie = headers[0]
+        matches = 0
+        for item in raw_cookie.split(";"):
+            key, separator, _value = item.strip().partition("=")
+            if not separator:
+                return ""
+            if key.strip() == name:
+                matches += 1
+        if matches != 1:
+            return ""
         jar = SimpleCookie()
         try:
-            jar.load(self.headers.get("Cookie", ""))
+            jar.load(raw_cookie)
             morsel = jar.get(name)
             return morsel.value if morsel else ""
-        except Exception:
+        except (TypeError, ValueError):
             return ""
 
     def _cookie_headers(self, session=None, csrf=None, clear=False):
@@ -607,16 +622,21 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _csrf_ok(self, expected=None):
         cookie = self._cookie("kx_csrf")
-        supplied = self.headers.get("X-CSRF-Token", "")
+        supplied_values = self._header_values("X-CSRF-Token")
+        if len(supplied_values) != 1:
+            return False
+        supplied = supplied_values[0]
         token = expected if expected is not None else cookie
         return bool(cookie and supplied and token and
                     hmac.compare_digest(cookie, token) and
                     hmac.compare_digest(supplied, token))
 
-    def _blocked_static(self):
-        path = unquote(self.path.split("?", 1)[0].split("#", 1)[0]).replace("\\", "/")
-        parts = [p for p in path.split("/") if p]
-        if any(p.startswith(".") or p.lower() in {"backend", "__pycache__", "node_modules"} for p in parts):
+    @staticmethod
+    def _is_blocked_static_path(path):
+        normalized = path.replace("\\", "/")
+        parts = [part for part in normalized.split("/") if part]
+        if any(part.startswith(".") or part.lower() in {"backend", "__pycache__", "node_modules"}
+               for part in parts):
             return True
         sensitive_suffixes = (
             ".py", ".pyc", ".pyo", ".env", ".key", ".pem", ".p12", ".pfx",
@@ -624,7 +644,28 @@ class Handler(SimpleHTTPRequestHandler):
             ".sqlite3-wal", ".sqlite3-shm", ".db", ".db-wal", ".db-shm",
             ".log", ".bak", ".backup", ".orig", ".swp",
         )
-        return path.lower().endswith(sensitive_suffixes)
+        return normalized.lower().endswith(sensitive_suffixes)
+
+    def _blocked_static(self):
+        path = unquote(self.path.split("?", 1)[0].split("#", 1)[0])
+        return self._is_blocked_static_path(path)
+
+    def translate_path(self, path):
+        """Keep static serving inside docs, including after resolving filesystem symlinks."""
+        translated = super().translate_path(path)
+        root = os.path.realpath(self.directory)
+        resolved = os.path.realpath(translated)
+        try:
+            if os.path.commonpath((root, resolved)) != root:
+                raise ValueError("Static target escapes the public root.")
+        except ValueError:
+            # A random nonexistent path produces the normal 404 response without
+            # exposing whether the rejected target exists outside the web root.
+            return os.path.join(root, ".kodrixa-blocked-" + secrets.token_hex(16))
+        relative = os.path.relpath(resolved, root)
+        if self._is_blocked_static_path(relative):
+            return os.path.join(root, ".kodrixa-blocked-" + secrets.token_hex(16))
+        return resolved
 
     def list_directory(self, path):
         self.send_error(404, "Directory listing is disabled")
