@@ -317,6 +317,14 @@ class AuthenticationStoreTests(unittest.TestCase):
         self.store.delete_session(token)
         self.assertIsNone(self.store.get_session(token))
 
+    def test_sqlite_wal_and_synchronous_settings_apply_to_each_connection(self):
+        with self.store._db() as db:
+            journal = db.execute("PRAGMA journal_mode").fetchone()[0]
+            synchronous = db.execute("PRAGMA synchronous").fetchone()[0]
+        self.assertEqual(str(journal).lower(), "wal")
+        self.assertEqual(synchronous, 1)  # SQLite NORMAL
+
+
     def test_active_sessions_are_bounded_per_user(self):
         user = self.store.register("sessions@example.com", "securePass123")
         for _ in range(11):
