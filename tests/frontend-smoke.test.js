@@ -52,7 +52,7 @@ test("mutable Fibonacci variables use mutable declarations in every imperative l
     rust: /let mut a = 0/,
     swift: /var a = 0/,
     kotlin: /var a = 0/,
-    php: /\\$a = 0;/,
+    php: /\$a = 0;/,
     python: /a = 0/,
     ruby: /a = 0/
   };
@@ -60,7 +60,7 @@ test("mutable Fibonacci variables use mutable declarations in every imperative l
     const result = K.generate.run("fibonacci sequence 5", language);
     assert.equal(result.supported, true, language);
     assert.match(result.code, declaration, language + " should declare mutable state correctly");
-    const assignment = language === "php" ? /\\$a = \\$b;/ : /\\ba = b[;\\n]/;
+    const assignment = language === "php" ? /\$a = \$b;/ : /\ba = b[;\n]/;
     assert.match(result.code, assignment, language + " should reassign the existing variable");
     if (language === "javascript" || language === "typescript") {
       assert.doesNotMatch(result.code, /const a = 0/);
