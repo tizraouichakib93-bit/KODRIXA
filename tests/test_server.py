@@ -3,6 +3,10 @@ import pathlib
 import unittest
 import tempfile
 import os
+import http.client
+import json
+import threading
+import uuid
 
 
 os.environ.setdefault("KODRIXA_DB_PATH", str(pathlib.Path(tempfile.gettempdir()) / "kodrixa-ci-auth.sqlite3"))
@@ -138,6 +142,116 @@ class OriginSecurityTests(unittest.TestCase):
 
 
 from backend.auth import AuthError, AuthStore
+
+
+class AuthenticationRouteIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.previous_auth = server.AUTH
+        self.previous_hosts = os.environ.get("KODRIXA_ALLOWED_HOSTS")
+        self.previous_key = os.environ.get("KODRIXA_API_KEY")
+        os.environ["KODRIXA_ALLOWED_HOSTS"] = "127.0.0.1,localhost"
+        os.environ["KODRIXA_API_KEY"] = ""
+        server.AUTH = AuthStore(str(pathlib.Path(self.temp.name) / "routes.sqlite3"))
+        self.httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        self.port = self.httpd.server_address[1]
+        self.origin = "http://127.0.0.1:%d" % self.port
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.thread.join(timeout=3)
+        server.AUTH = self.previous_auth
+        if self.previous_hosts is None:
+            os.environ.pop("KODRIXA_ALLOWED_HOSTS", None)
+        else:
+            os.environ["KODRIXA_ALLOWED_HOSTS"] = self.previous_hosts
+        if self.previous_key is None:
+            os.environ.pop("KODRIXA_API_KEY", None)
+        else:
+            os.environ["KODRIXA_API_KEY"] = self.previous_key
+        self.temp.cleanup()
+
+    def request(self, method, path, payload=None, headers=None):
+        request_headers = {"Accept": "application/json"}
+        if headers:
+            request_headers.update(headers)
+        body = None
+        if payload is not None:
+            body = json.dumps(payload)
+            request_headers.setdefault("Content-Type", "application/json")
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        connection.request(method, path, body=body, headers=request_headers)
+        response = connection.getresponse()
+        raw = response.read()
+        response_headers = response.getheaders()
+        connection.close()
+        data = json.loads(raw.decode("utf-8")) if raw else {}
+        return response.status, data, response_headers
+
+    @staticmethod
+    def cookie_map(response_headers):
+        cookies = {}
+        for name, value in response_headers:
+            if name.lower() == "set-cookie":
+                pair = value.split(";", 1)[0]
+                key, cookie_value = pair.split("=", 1)
+                cookies[key] = cookie_value
+        return cookies
+
+    def test_registration_sets_secure_session_shape_and_ai_requires_csrf(self):
+        status, csrf_data, headers = self.request("GET", "/api/auth/csrf")
+        self.assertEqual(status, 200)
+        initial_cookie = self.cookie_map(headers)["kx_csrf"]
+        status, user_data, headers = self.request(
+            "POST",
+            "/api/auth/register",
+            {"email": "route-" + uuid.uuid4().hex + "@example.com", "password": "StrongPassword123"},
+            {
+                "Origin": self.origin,
+                "Cookie": "kx_csrf=" + initial_cookie,
+                "X-CSRF-Token": csrf_data["csrf"],
+            },
+        )
+        self.assertEqual(status, 200)
+        cookies = self.cookie_map(headers)
+        self.assertIn("kx_session", cookies)
+        self.assertIn("kx_csrf", cookies)
+        session_cookie = next(v for n, v in headers if n.lower() == "set-cookie" and v.startswith("kx_session="))
+        self.assertIn("HttpOnly", session_cookie)
+        self.assertIn("SameSite=Strict", session_cookie)
+        request_headers = {
+            "Origin": self.origin,
+            "Cookie": "kx_session=%s; kx_csrf=%s" % (cookies["kx_session"], cookies["kx_csrf"]),
+            "X-CSRF-Token": "wrong-token",
+        }
+        status, _, _ = self.request(
+            "POST", "/api/generate",
+            {"description": "Create a counter", "language": "python"},
+            request_headers,
+        )
+        self.assertEqual(status, 403)
+        request_headers["X-CSRF-Token"] = cookies["kx_csrf"]
+        status, data, _ = self.request(
+            "POST", "/api/generate",
+            {"description": "Create a counter", "language": "python"},
+            request_headers,
+        )
+        self.assertEqual(status, 503)
+        self.assertIn("Live AI is not configured", data["error"])
+
+    def test_state_changing_auth_request_without_origin_is_rejected(self):
+        status, csrf_data, headers = self.request("GET", "/api/auth/csrf")
+        csrf = csrf_data["csrf"]
+        cookie = self.cookie_map(headers)["kx_csrf"]
+        status, _, _ = self.request(
+            "POST", "/api/auth/register",
+            {"email": "no-origin-" + uuid.uuid4().hex + "@example.com", "password": "StrongPassword123"},
+            {"Cookie": "kx_csrf=" + cookie, "X-CSRF-Token": csrf},
+        )
+        self.assertEqual(status, 403)
 
 
 class AuthenticationStoreTests(unittest.TestCase):
