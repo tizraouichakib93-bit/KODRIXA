@@ -81,27 +81,100 @@ window.KX = window.KX || {};
   function mountModeNote(el) {
     const paint = (m) => {
       el.className = 'mode-note ' + (m === 'live' ? 'is-live' : 'is-demo');
-      el.innerHTML = m === 'live'
-        ? '<span class="mode-dot"></span><div><strong>Live AI backend.</strong> Requests are proxied by <code>backend/server.py</code>; the provider key stays on the server.</div>'
-        : '<span class="mode-dot"></span><div><strong>Demo mode — no AI connected.</strong> The local engine has verified demo patterns for the 15 supported languages. Run <code>python backend/server.py</code> with <code>KODRIXA_API_KEY</code> set to enable Live AI for these languages.</div>';
+      const dot = document.createElement('span');
+      dot.className = 'mode-dot';
+      const content = document.createElement('div');
+      const strong = document.createElement('strong');
+      const code = (value) => {
+        const node = document.createElement('code');
+        node.textContent = value;
+        return node;
+      };
+      if (m === 'live') {
+        strong.textContent = 'Live AI backend.';
+        content.append(strong, document.createTextNode(' Requests are proxied by '), code('backend/server.py'), document.createTextNode('; the provider key stays on the server.'));
+      } else {
+        strong.textContent = 'Demo mode — no AI connected.';
+        content.append(strong, document.createTextNode(' The local engine has verified demo patterns for the 15 supported languages. Run '), code('python backend/server.py'), document.createTextNode(' with '), code('KODRIXA_API_KEY'), document.createTextNode(' set to enable Live AI for these languages.'));
+      }
+      el.replaceChildren(dot, content);
     };
     K.api.onMode(paint);
   }
   function showLoading(el, label) {
-    el.innerHTML = '<div class="state state-loading"><span class="spinner" aria-hidden="true"></span><p class="state-title">' + escapeHtml(label || 'Working…') + '</p><p class="state-sub">Composing results locally unless a live backend is configured.</p></div>';
+    const state = document.createElement('div');
+    state.className = 'state state-loading';
+    const spinner = document.createElement('span');
+    spinner.className = 'spinner';
+    spinner.setAttribute('aria-hidden', 'true');
+    const title = document.createElement('p');
+    title.className = 'state-title';
+    title.textContent = label || 'Working…';
+    const detail = document.createElement('p');
+    detail.className = 'state-sub';
+    detail.textContent = 'Composing results locally unless a live backend is configured.';
+    state.append(spinner, title, detail);
+    el.replaceChildren(state);
   }
   function showError(el, msg, onRetry) {
-    el.innerHTML = '<div class="state state-error"><span class="state-glyph">!</span><p class="state-title">Something went wrong</p><p class="state-sub">' + escapeHtml(msg) + '</p>' + (onRetry ? '<button type="button" class="button button-subtle button-small state-retry">Try again</button>' : '') + '</div>';
-    if (onRetry) el.querySelector('.state-retry').addEventListener('click', onRetry);
+    const state = document.createElement('div');
+    state.className = 'state state-error';
+    const glyph = document.createElement('span');
+    glyph.className = 'state-glyph';
+    glyph.textContent = '!';
+    const title = document.createElement('p');
+    title.className = 'state-title';
+    title.textContent = 'Something went wrong';
+    const detail = document.createElement('p');
+    detail.className = 'state-sub';
+    detail.textContent = msg;
+    state.append(glyph, title, detail);
+    if (onRetry) {
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'button button-subtle button-small state-retry';
+      retry.textContent = 'Try again';
+      retry.addEventListener('click', onRetry);
+      state.append(retry);
+    }
+    el.replaceChildren(state);
   }
   function showEmpty(el, title, body) {
-    el.innerHTML = '<div class="state state-empty"><span class="state-glyph spark">✦</span><p class="state-title">' + escapeHtml(title) + '</p><p class="state-sub">' + escapeHtml(body) + '</p></div>';
+    const state = document.createElement('div');
+    state.className = 'state state-empty';
+    const glyph = document.createElement('span');
+    glyph.className = 'state-glyph spark';
+    glyph.textContent = '✦';
+    const heading = document.createElement('p');
+    heading.className = 'state-title';
+    heading.textContent = title;
+    const detail = document.createElement('p');
+    detail.className = 'state-sub';
+    detail.textContent = body;
+    state.append(glyph, heading, detail);
+    el.replaceChildren(state);
   }
   function bindCopy(btn, getText) {
     btn.addEventListener('click', async () => {
       const ok = await copyText(getText());
       toast(ok ? 'Copied to clipboard.' : 'Copy failed — select the code and copy manually.', { tone: ok ? 'ok' : 'warn' });
-      if (ok) { const svg = btn.querySelector('svg'); if (svg) { const old = svg.outerHTML; svg.outerHTML = ICON.check; setTimeout(() => { const cur = btn.querySelector('svg'); if (cur) cur.outerHTML = old; }, 1300); } }
+      if (ok) {
+        const svg = btn.querySelector('svg');
+        if (svg) {
+          const original = svg.cloneNode(true);
+          const check = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          check.setAttribute('class', 'icon');
+          check.setAttribute('viewBox', '0 0 24 24');
+          const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          path.setAttribute('d', 'm5 12 4 4L19 6');
+          check.append(path);
+          svg.replaceWith(check);
+          setTimeout(() => {
+            const current = btn.querySelector('svg');
+            if (btn.isConnected && current) current.replaceWith(original);
+          }, 1300);
+        }
+      }
     });
   }
   function bindDownload(btn, getText, getName, mime) {

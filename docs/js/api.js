@@ -15,9 +15,13 @@ window.KX = window.KX || {};
     detectPromise = (async () => {
       try {
         const ctrl = new AbortController();
-        const t = setTimeout(() => ctrl.abort(), 1800);
-        const res = await fetch('api/health', { signal: ctrl.signal, headers: { Accept: 'application/json' } });
-        clearTimeout(t);
+        const timeout = setTimeout(() => ctrl.abort(), 1800);
+        let res;
+        try {
+          res = await fetch('api/health', { signal: ctrl.signal, headers: { Accept: 'application/json' } });
+        } finally {
+          clearTimeout(timeout);
+        }
         if (!res.ok) throw new Error('no backend');
         const j = await res.json();
         mode = j && j.configured === true ? 'live' : 'demo';
