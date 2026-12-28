@@ -64,6 +64,46 @@ class ProviderOutputValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid issue"):
             server.normalize("debug", {"issues": ["bad issue"], "fixedCode": "print(1)"})
 
+    def test_empty_translation_requires_a_limitation_report(self):
+        self.assertEqual(
+            server.normalize("translate", {"code": "", "limitations": ["Cannot preserve this runtime feature."]})["code"],
+            "",
+        )
+        with self.assertRaisesRegex(ValueError, "no translation and no limitation"):
+            server.normalize("translate", {"code": "", "limitations": []})
+
+    def test_explanation_must_cover_each_non_empty_source_line(self):
+        source = "x = 1\\nprint(x)"
+        result = {
+            "items": [
+                {"line": 1, "code": "x = 1", "text": "Assigns one to x.", "tag": "Variable"},
+                {"line": 2, "code": "print(x)", "text": "Prints x.", "tag": "Output"},
+            ],
+            "summary": "Assign and print a value.",
+        }
+        self.assertEqual(len(server.normalize("explain", result, source)["items"]), 2)
+        result["items"].pop()
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            server.normalize("explain", result, source)
+
+    def test_explanation_cannot_claim_the_wrong_source_line(self):
+        source = "x = 1"
+        result = {
+            "items": [{"line": 1, "code": "x = 2", "text": "Assigns a value.", "tag": "Variable"}],
+            "summary": "An assignment.",
+        }
+        with self.assertRaisesRegex(ValueError, "mismatched"):
+            server.normalize("explain", result, source)
+
+    def test_debugger_cannot_return_out_of_range_line_numbers(self):
+        with self.assertRaisesRegex(ValueError, "out-of-range"):
+            server.normalize(
+                "debug",
+                {"issues": [{"line": 3, "severity": "error", "title": "Issue", "detail": "Bad line."}],
+                 "fixedCode": "print(1)"},
+                "print(1)\\n",
+            )
+
 
 class OriginSecurityTests(unittest.TestCase):
     def setUp(self):
