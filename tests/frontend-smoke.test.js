@@ -17,7 +17,7 @@ const K = context.window.KX;
 
 test("the registry exposes all 30 advertised languages", () => {
   assert.equal(K.languages.LANGS.length, 30);
-  assert.equal(new Set(K.languages.ids).size, 15);
+  assert.equal(new Set(K.languages.ids).size, 30);
 });
 
 test("the local generator is enabled only for languages with verified emitters", () => {
