@@ -4,7 +4,7 @@
 (function () {
   'use strict';
   const K = window.KX;
-  const { $, $, toast, escapeHtml, safeCssColor, safeStrongMarkup, safeQuantity } = K.core;
+  const { $, $$, toast, escapeHtml, safeCssColor, safeStrongMarkup, safeQuantity } = K.core;
   K.ui.injectChrome();
 
   const PROJECTS = (window.KODRIXA_DATA && window.KODRIXA_DATA.hardware) || [];
@@ -66,7 +66,7 @@
       '<h3>' + escapeHtml(p.title) + '</h3>' +
       '<p>' + escapeHtml(p.description) + '</p>' +
       '<div class="hw-card-foot"><span class="hw-parts">' + p.components.length + ' components · ' + p.wiring.length + ' connections</span>' +
-      '<button type="button" class="button button-primary button-small" data-open="' + escapeHtml(p.id) + '"'>Open build ' + K.ui.ICON.arrow + '</button></div>' +
+      '<button type="button" class="button button-primary button-small" data-open="' + escapeHtml(p.id) + '">Open build ' + K.ui.ICON.arrow + '</button></div>' +
       '</article>'
     ).join('');
   }
@@ -116,7 +116,7 @@
       p.components.map((c) => '<tr><td>' + escapeHtml(c.name) + '</td><td>' + safeQuantity(c.qty) + '</td><td>' + escapeHtml(c.note) + '</td></tr>').join('') + '</tbody></table>';
     $('#hwWiringSvg').innerHTML = wiringSvg(p);
     $('#hwWiringList').innerHTML = '<ul class="wiring-list">' + p.wiring.map((w) =>
-      '<li><span class="wire-swatch" style="background:' + w.color + '"></span><div><strong>' + escapeHtml(w.from) + '</strong> → <strong>' + escapeHtml(w.to) + '</strong><br>' + escapeHtml(w.note) + '</div></li>'
+      '<li><span class="wire-swatch" style="background:' + safeCssColor(w.color) + '"></span><div><strong>' + escapeHtml(w.from) + '</strong> → <strong>' + escapeHtml(w.to) + '</strong><br>' + escapeHtml(w.note) + '</div></li>'
     ).join('') + '</ul>';
     $('#hwGuide').innerHTML = '<ol class="guide-list">' + p.guide.map((g) => '<li>' + safeStrongMarkup(g) + '</li>').join('') + '</ol>';
     selectTab('code');
