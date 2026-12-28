@@ -174,7 +174,7 @@ window.KX = window.KX || {};
     param: (p) => '_ ' + p.name + ': ' + (typeFor('swift', p.type) || 'Int'),
     funcSig: (l, n, ps, ret) => 'func ' + n + '(' + ps.map((p) => P.swift.param(p)).join(', ') + ')' + (ret !== 'auto' ? ' -> ' + (typeFor('swift', ret) || 'Int') : ''),
     print: (l, args) => 'print(' + args.map((a) => a.src).join(', ') + ')',
-    input: (l, n, prompt) => ['print(' + q(prompt) + ', terminator: " ")', 'let ' + n + ' = readLine() ?? ""'],
+    input: (l, n, prompt) => ['print(' + q(prompt) + ', terminator: " ")', 'var ' + n + ' = readLine() ?? ""'],
     forRange: (l, v, s, e, st) => st !== 1 ? 'for ' + v + ' in stride(from: ' + s + ', to: ' + e + ', by: ' + st + ')' : 'for ' + v + ' in ' + s + '..<' + e,
     foreach: (l, v, le) => 'for ' + v + ' in ' + le.src,
     whileH: (l, c) => 'while ' + c, ifH: (l, c) => 'if ' + c,
