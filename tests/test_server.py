@@ -128,6 +128,14 @@ class ProviderOutputValidationTests(unittest.TestCase):
             )
 
 
+    def test_model_line_numbers_must_be_json_integers(self):
+        for invalid in (1.5, "2", True, -1):
+            with self.subTest(value=invalid):
+                with self.assertRaisesRegex(ValueError, "invalid line number"):
+                    server._model_line(invalid)
+        self.assertEqual(server._model_line(2), 2)
+
+
 class OriginSecurityTests(unittest.TestCase):
     def setUp(self):
         self.previous = os.environ.get("KODRIXA_ALLOWED_HOSTS")
