@@ -114,6 +114,15 @@ The header switches to **AI connected** automatically.
 
 ## Security notes
 
-- The provider key lives exclusively in server environment variables.
-- The browser talks only to the same-origin `/api/*` proxy.
-- The static server refuses to serve `.py`, `.env`, `.key`, `.pem` and dotfiles; directory listing is disabled; request bodies are capped at 1 MB.
+- The provider key lives exclusively in server environment variables and is never returned to the browser.
+- The browser talks only to the same-origin `/api/*` proxy. Browser requests with a mismatched Origin are rejected.
+- The proxy accepts JSON requests only, caps request bodies at 1 MB, and applies a per-IP in-memory rate limit (12 requests per 60 seconds).
+- Provider endpoints must use HTTPS; plain HTTP is accepted only for localhost development.
+- Responses include baseline browser security headers (nosniff, frame denial, referrer policy and restricted permissions).
+- The static server refuses to serve `.py`, `.env`, `.key`, `.pem` and dotfiles; directory listing is disabled.
+
+**Production note:** the built-in Python server is a learning/development server, not a complete production deployment. Put it behind a maintained HTTPS reverse proxy, add a shared/distributed rate limiter and monitoring, configure strict trusted-host/provider allowlists, and add authentication plus per-account quotas before offering public accounts or paid plans. Origin checks and IP rate limits are defense-in-depth, not user authentication.
+
+## Code generation quality
+
+The live generation prompt now explicitly prefers mutable variables for values that change or come from user input, with constants reserved for genuinely fixed configuration. Language-specific emitters also use mutable declarations for interactive input where appropriate. The model can still make mistakes, so generated code should be reviewed and compiled/tested before use.
