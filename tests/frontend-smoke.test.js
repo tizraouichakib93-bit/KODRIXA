@@ -8,7 +8,7 @@ const root = path.resolve(__dirname, "..");
 const context = { window: { KX: {} } };
 vm.createContext(context);
 
-for (const file of ["languages.js", "synth.js", "generate.js"]) {
+for (const file of ["languages.js", "synth.js", "generate.js", "translate.js"]) {
   const source = fs.readFileSync(path.join(root, "docs", "js", file), "utf8");
   vm.runInContext(source, context, { filename: file });
 }
@@ -42,6 +42,22 @@ test("the local generator is enabled only for languages with verified emitters",
     } else {
       assert.match(result.code, /\bfor\b/, language + " should contain the counting loop");
     }
+  }
+});
+
+test("local translator refuses to fake output for all 15 live-AI-only languages", () => {
+  const additions = [
+    "dart", "scala", "r", "lua", "perl", "bash", "powershell", "elixir",
+    "haskell", "julia", "matlab", "objectivec", "fsharp", "vbnet", "groovy"
+  ];
+  for (const language of additions) {
+    const forward = K.translate.translate("print(1)", "python", language);
+    assert.equal(forward.supported, false, language + " must require live AI");
+    assert.equal(forward.code, "");
+    assert.match(forward.limitations.join(" "), /requires the live AI backend/i);
+    const reverse = K.translate.translate("print(1)", language, "python");
+    assert.equal(reverse.supported, false, language + " source must require live AI");
+    assert.equal(reverse.code, "");
   }
 });
 
