@@ -550,3 +550,8 @@ body::after{opacity:.18;background-image:linear-gradient(rgba(214,180,106,.055) 
   .site-header{background:rgba(9,11,16,.88)}
 }
 @media(prefers-reduced-motion:reduce){.reveal{opacity:1;transform:none}}
+
+/* Premium KODRIXA emblem */
+.brand-mark{width:42px;height:42px;padding:0;background:transparent;border:1px solid rgba(205,158,65,.55);border-radius:50%;box-shadow:0 0 18px rgba(205,158,65,.22);overflow:hidden}
+.brand-mark img{display:block;width:100%;height:100%;object-fit:cover}
+.footer-brand .brand-mark{width:38px;height:38px}
