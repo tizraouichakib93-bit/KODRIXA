@@ -600,7 +600,7 @@ class Handler(SimpleHTTPRequestHandler):
             jar.load(raw_cookie)
             morsel = jar.get(name)
             return morsel.value if morsel else ""
-        except (TypeError, ValueError):
+        except Exception:
             return ""
 
     def _cookie_headers(self, session=None, csrf=None, clear=False):
@@ -650,21 +650,40 @@ class Handler(SimpleHTTPRequestHandler):
         path = unquote(self.path.split("?", 1)[0].split("#", 1)[0])
         return self._is_blocked_static_path(path)
 
+    def _static_target_is_safe(self, root, candidate):
+        resolved = os.path.realpath(candidate)
+        try:
+            if os.path.commonpath((root, resolved)) != root:
+                return False
+        except ValueError:
+            return False
+        relative = os.path.relpath(resolved, root)
+        return not self._is_blocked_static_path(relative)
+
+    @staticmethod
+    def _blocked_static_target(root):
+        # A random nonexistent path produces the normal 404 response without
+        # exposing whether the rejected target exists outside the web root.
+        return os.path.join(root, ".kodrixa-blocked-" + secrets.token_hex(16))
+
     def translate_path(self, path):
         """Keep static serving inside docs, including after resolving filesystem symlinks."""
         translated = super().translate_path(path)
         root = os.path.realpath(self.directory)
         resolved = os.path.realpath(translated)
-        try:
-            if os.path.commonpath((root, resolved)) != root:
-                raise ValueError("Static target escapes the public root.")
-        except ValueError:
-            # A random nonexistent path produces the normal 404 response without
-            # exposing whether the rejected target exists outside the web root.
-            return os.path.join(root, ".kodrixa-blocked-" + secrets.token_hex(16))
-        relative = os.path.relpath(resolved, root)
-        if self._is_blocked_static_path(relative):
-            return os.path.join(root, ".kodrixa-blocked-" + secrets.token_hex(16))
+        if not self._static_target_is_safe(root, resolved):
+            return self._blocked_static_target(root)
+
+        # SimpleHTTPRequestHandler appends index.html/index.htm after calling
+        # translate_path for a directory. Validate that child separately because
+        # the base class otherwise opens it without another path translation.
+        if os.path.isdir(resolved):
+            for index_name in ("index.html", "index.htm"):
+                index_path = os.path.join(resolved, index_name)
+                if os.path.isfile(index_path):
+                    if not self._static_target_is_safe(root, index_path):
+                        return self._blocked_static_target(root)
+                    break
         return resolved
 
     def list_directory(self, path):
