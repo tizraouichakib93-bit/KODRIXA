@@ -1,5 +1,5 @@
-/* KODRIXA code explainer: beginner-friendly, line-by-line walkthrough across all
-   15 languages. Lines outside the built-in phrase guide are labelled honestly. */
+/* KODRIXA code explainer: beginner-friendly walkthroughs for the 30-language registry.
+   The local phrase guide is limited; all 30 languages require the live AI backend for full explanations. */
 window.KX = window.KX || {};
 (function (K) {
   'use strict';

@@ -60,6 +60,9 @@
       if (K.api.isLive()) {
         r = await K.api.call('explain', { code, language: lang });
       } else {
+        if (K.languages.get(lang).aiOnly) {
+          throw new Error(K.languages.get(lang).name + ' requires the live AI backend for accurate explanations. The local demo guide does not parse this language yet.');
+        }
         r = K.explain.explain(code, lang);
       }
       lastResult = r;

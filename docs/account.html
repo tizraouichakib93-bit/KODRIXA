@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Account · KODRIXA</title>
+  <meta name="description" content="Create a secure KODRIXA account or sign in to your workspace.">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#7c3aed">
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+  <link rel="stylesheet" href="platform.css">
+  <script defer src="js/core.js"></script>
+  <script defer src="js/api.js"></script>
+  <script defer src="js/ui.js"></script>
+  <script defer src="js/pages/account.js"></script>
+</head>
+<body>
+  <main>
+    <section class="page-hero">
+      <div class="container">
+        <span class="eyebrow">Your KODRIXA workspace</span>
+        <h1>Your account. <span class="gradient-text">Your workspace.</span></h1>
+        <p class="lede">Sign in securely to use live AI tools and access your workspace.</p>
+      </div>
+    </section>
+    <section class="container auth-layout">
+      <div class="auth-card" id="authPanel">
+        <div class="auth-tabs" role="tablist" aria-label="Account access">
+          <button type="button" class="auth-tab active" id="signInTab" aria-selected="true">Sign in</button>
+          <button type="button" class="auth-tab" id="registerTab" aria-selected="false">Create account</button>
+        </div>
+        <form class="auth-form" id="authForm">
+          <h2 id="authTitle">Welcome back</h2>
+          <p class="auth-copy" id="authCopy">Sign in to continue to your KODRIXA workspace.</p>
+          <label class="field-label" for="authEmail">Email address</label>
+          <input class="auth-input" id="authEmail" name="email" type="email" autocomplete="email" maxlength="320" required>
+          <label class="field-label" for="authPassword">Password</label>
+          <input class="auth-input" id="authPassword" name="password" type="password" autocomplete="current-password" minlength="12" maxlength="128" required>
+          <p class="auth-hint" id="passwordHint" hidden>Use at least 12 characters, including a letter and a number.</p>
+          <button class="button button-primary auth-submit" id="authSubmit" type="submit">Sign in</button>
+          <p class="auth-message" id="authMessage" role="status" aria-live="polite"></p>
+          <p class="auth-footnote">Passwords are never stored in your browser. Use a unique password you do not use on other sites.</p>
+        </form>
+      </div>
+      <div class="auth-card auth-dashboard" id="accountPanel" hidden>
+        <span class="eyebrow">Signed in</span>
+        <h2>Welcome to your workspace.</h2>
+        <p class="auth-copy">You are signed in as <strong id="accountEmail"></strong>.</p>
+        <div class="auth-shortcuts">
+          <a class="button button-primary" href="generator.html">Open Code Generator</a>
+          <a class="button button-ghost" href="translator.html">Open Code Translator</a>
+        </div>
+        <p class="auth-message" id="accountMessage" role="status" aria-live="polite"></p>
+        <button class="button button-subtle" id="signOut" type="button">Sign out</button>
+        <p class="auth-footnote">Project saving and account settings will be added in a later platform phase.</p>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

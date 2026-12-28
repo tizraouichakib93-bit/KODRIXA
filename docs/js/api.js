@@ -1,12 +1,12 @@
-/* KODRIXA API client. Talks ONLY to the same-origin backend (/api/*).
-   API keys live exclusively in backend/server.py environment variables — never here.
-   When the backend is absent or unconfigured the client reports demo mode and the
-   pages fall back to the local engine, clearly labelled. */
+/* Same-origin KODRIXA API client with cookie sessions and CSRF protection. */
 window.KX = window.KX || {};
 (function (K) {
   'use strict';
   let mode = 'checking';
   let detectPromise = null;
+  let csrfToken = null;
+  let currentUser = null;
+  let sessionChecked = false;
   const listeners = [];
   function emit() { listeners.forEach((fn) => fn(mode)); }
   function onMode(fn) { listeners.push(fn); fn(mode); }
@@ -27,17 +27,64 @@ window.KX = window.KX || {};
     })();
     return detectPromise;
   }
-  const isLive = () => mode === 'live';
-  async function call(op, payload) {
-    const res = await fetch('api/' + op, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify(payload)
-    });
+  async function readJson(res) {
     let j = null;
-    try { j = await res.json(); } catch (e) { /* non-JSON */ }
+    try { j = await res.json(); } catch (e) { /* non-JSON response */ }
     if (!res.ok) throw new Error((j && j.error) || ('Backend error ' + res.status));
+    return j || {};
+  }
+  async function getSession(force) {
+    if (sessionChecked && !force) return currentUser;
+    try {
+      const res = await fetch('api/auth/me', { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+      const j = await readJson(res);
+      currentUser = j.user || null;
+      csrfToken = j.csrf || null;
+    } catch (e) {
+      currentUser = null;
+      csrfToken = null;
+    }
+    sessionChecked = true;
+    return currentUser;
+  }
+  async function auth(action, payload) {
+    if (action === 'logout') await getSession();
+    if (!csrfToken) {
+      const csrfRes = await fetch('api/auth/csrf', { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+      const csrfData = await readJson(csrfRes);
+      csrfToken = csrfData.csrf;
+    }
+    const res = await fetch('api/auth/' + action, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-Token': csrfToken },
+      body: JSON.stringify(payload || {})
+    });
+    const j = await readJson(res);
+    if (action === 'logout') {
+      currentUser = null;
+      csrfToken = null;
+    } else {
+      currentUser = j.user || null;
+      csrfToken = j.csrf || null;
+    }
+    sessionChecked = true;
     return j;
   }
-  K.api = { detect, isLive, call, onMode, get mode() { return mode; } };
+  async function call(op, payload) {
+    await getSession();
+    if (!currentUser || !csrfToken) throw new Error('Please sign in to use KODRIXA AI tools.');
+    const res = await fetch('api/' + op, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-Token': csrfToken },
+      body: JSON.stringify(payload)
+    });
+    return readJson(res);
+  }
+  K.api = {
+    detect, isLive: () => mode === 'live', call, onMode, auth, getSession,
+    get user() { return currentUser; },
+    get mode() { return mode; }
+  };
 })(window.KX);

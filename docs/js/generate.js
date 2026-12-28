@@ -64,8 +64,8 @@ window.KX = window.KX || {};
       S.assign('a', lit(0), 'int'), S.assign('b', lit(1), 'int'),
       S.for('i', lit(0), lit(p.count), 1, [
         S.print(id('a')),
-        S.assign('next', bin('+', id('a'), id('b')), 'int'),
-        S.assign('a', id('b'), 'int'), S.assign('b', id('next'), 'int')
+        S.assign('next_value', bin('+', id('a'), id('b')), 'int'),
+        S.assign('a', id('b'), 'int'), S.assign('b', id('next_value'), 'int')
       ])
     ];
   });
@@ -262,6 +262,14 @@ window.KX = window.KX || {};
   }
 
   function run(desc, lang) {
+    // The local IR emitter is intentionally limited to verified profiles.
+    // New languages are available through authenticated live AI only.
+    if (!K.synth.P[lang] && lang !== 'sql' && lang !== 'html') return {
+      supported: false,
+      code: '',
+      notes: ['' + K.languages.get(lang).name + ' requires the live AI backend; no local generator is advertised for this language yet.'],
+      task: null
+    };
     const p = extract(desc);
     let stmts = null, label = null, scaffold = false;
     if (lang === 'sql') { const b = sqlBuild(desc, p); stmts = b.stmts; label = b.label; }
@@ -271,6 +279,15 @@ window.KX = window.KX || {};
       if (tk) { stmts = tk.build(lang, p); label = tk.label; }
       else { const fb = fallback(desc, lang, p); if (fb) { stmts = fb.stmts; label = fb.label; scaffold = !!fb.scaffold; } }
     }
+    // Do not present a generic echo/scaffold as a successful answer to an
+    // unrecognised request. In demo mode, be explicit about the supported subset;
+    // full natural-language generation requires the live AI backend.
+    if (scaffold) return {
+      supported: false,
+      code: '',
+      notes: ['This request is outside the local pattern engine. Connect the live AI backend for full natural-language code generation.'],
+      task: null
+    };
     if (!stmts) return { supported: false, code: '', notes: [], task: null };
     if (p.wantsFunction && !/func/.test(JSON.stringify(stmts.map((s) => s.t)))) {
       const fname = p.fname || 'solve';

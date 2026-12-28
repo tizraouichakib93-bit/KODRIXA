@@ -1,4 +1,4 @@
-/* KODRIXA debugger: syntax-level static checks across all 15 languages.
+/* KODRIXA debugger: syntax-level demo checks plus live AI debugging across all 30 languages.
    Detects unbalanced brackets, unterminated strings, missing terminators/colons,
    assignment-in-condition and const reassignment; produces explanations + a fixable copy.
    This is a syntax heuristic, not a compiler — disclosed in the UI. */

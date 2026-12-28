@@ -421,3 +421,22 @@ svg{display:block;width:1em;height:1em;flex-shrink:0}
   .prompt-row .button{width:100%}
   .hero-window pre{font-size:11.5px;padding:16px}
 }
+/* ---------- secure account screens ---------- */
+.auth-layout{display:grid;place-items:start center;padding-top:8px;padding-bottom:80px}
+.auth-card{width:min(100%,520px);padding:30px;background:var(--surface);border:1px solid var(--line);border-radius:20px;box-shadow:var(--shadow-lg)}
+.auth-tabs{display:flex;gap:8px;padding:5px;border-radius:12px;background:var(--surface-2);margin-bottom:26px}
+.auth-tab{flex:1;border:0;border-radius:9px;background:transparent;padding:11px 14px;color:var(--muted);font-size:13px;font-weight:600;cursor:pointer}
+.auth-tab.active{background:#fff;color:var(--violet);box-shadow:0 2px 8px rgba(25,23,49,.08)}
+.auth-form h2,.auth-dashboard h2{font-family:var(--display);font-size:25px}
+.auth-copy{margin:8px 0 22px;color:var(--muted);font-size:13px;line-height:1.7}
+.auth-form .field-label{display:block;margin:16px 0 7px;font-size:12px;font-weight:600;color:var(--ink)}
+.auth-input{width:100%;min-height:46px;padding:11px 13px;border:1px solid var(--line-2);border-radius:11px;background:var(--bg-2);color:var(--ink);font:inherit;font-size:14px}
+.auth-input:focus{outline:none;border-color:var(--violet);box-shadow:0 0 0 4px rgba(124,58,237,.11)}
+.auth-hint,.auth-footnote{margin-top:9px;color:var(--subtle);font-size:11px;line-height:1.6}
+.auth-submit{width:100%;margin-top:22px}
+.auth-message{min-height:20px;margin-top:12px;color:var(--red);font-size:12px;line-height:1.6}
+.auth-dashboard .auth-message{color:var(--muted)}
+.auth-shortcuts{display:flex;gap:10px;flex-wrap:wrap;margin:24px 0}
+.auth-dashboard .button-subtle{margin-top:4px}
+[hidden]{display:none!important}
+@media(max-width:560px){.auth-card{padding:22px 18px}.auth-shortcuts{flex-direction:column}.auth-shortcuts .button{width:100%}}

@@ -11,7 +11,8 @@ window.KX = window.KX || {};
     ['translator', 'translator.html', 'Code Translator'],
     ['debugger', 'debugger.html', 'Code Debugger'],
     ['explainer', 'explainer.html', 'Code Explainer'],
-    ['hardware', 'hardware.html', 'Hardware Projects']
+    ['hardware', 'hardware.html', 'Hardware Projects'],
+    ['account', 'account.html', 'Account']
   ];
   const ICON = {
     logo: '<svg viewBox="0 0 32 32" fill="currentColor"><path d="M6 5h6v10L23 5h8L19 17l12 10h-9L12 18v9H6z"/></svg>',
@@ -82,7 +83,7 @@ window.KX = window.KX || {};
       el.className = 'mode-note ' + (m === 'live' ? 'is-live' : 'is-demo');
       el.innerHTML = m === 'live'
         ? '<span class="mode-dot"></span><div><strong>Live AI backend.</strong> Requests are proxied by <code>backend/server.py</code>; the provider key stays on the server.</div>'
-        : '<span class="mode-dot"></span><div><strong>Demo mode — no AI connected.</strong> Results come from the local KODRIXA engine. Run <code>python backend/server.py</code> with <code>KODRIXA_API_KEY</code> set to enable live generation, translation and debugging.</div>';
+        : '<span class="mode-dot"></span><div><strong>Demo mode — no AI connected.</strong> The local engine has verified demo profiles for 15 languages; the other 15 require Live AI. Run <code>python backend/server.py</code> with <code>KODRIXA_API_KEY</code> set to enable all 30 languages.</div>';
     };
     K.api.onMode(paint);
   }
