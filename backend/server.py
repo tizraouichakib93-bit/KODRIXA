@@ -397,7 +397,27 @@ def _reject_json_constant(value):
 
 
 def parse_request_json(raw_body):
-    """Parse strict UTF-8 JSON and bound pathological nesting failures."""
+    """Parse strict UTF-8 JSON and reject pathological nesting before decoding."""
+    depth = 0
+    in_string = False
+    escaped = False
+    for byte in raw_body:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif byte == 0x5C:  # backslash
+                escaped = True
+            elif byte == 0x22:  # double quote
+                in_string = False
+            continue
+        if byte == 0x22:  # double quote
+            in_string = True
+        elif byte in (0x5B, 0x7B):  # [ or {
+            depth += 1
+            if depth > 64:
+                raise ValueError("JSON body is nested too deeply.")
+        elif byte in (0x5D, 0x7D):  # ] or }
+            depth -= 1
     try:
         return json.loads(
             raw_body.decode("utf-8"),
