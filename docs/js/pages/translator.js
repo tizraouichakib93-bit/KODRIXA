@@ -89,13 +89,26 @@
       let r;
       if (K.api.isLive()) {
         r = await K.api.call('translate', { source, from, to });
-        r.supported = !!r.code;
+        r.supported = typeof r.code === 'string' && !!r.code.trim();
       } else {
         r = K.translate.translate(source, from, to);
       }
       if (!r.supported || !r.code) {
-        paintNotes(r.limitations || [], r.note || 'This pair or these constructs are outside the demo translator’s supported subset. Connect the AI backend for broader coverage.', false);
-        K.ui.showError(stateEl, 'An accurate conversion is not possible for this input in demo mode. See the limitations below — nothing was silently mistranslated.', run);
+        const live = K.api.isLive();
+        paintNotes(
+          r.limitations || [],
+          r.note || (live
+            ? 'The AI backend did not return a safe, equivalent translation for this input.'
+            : 'This pair or these constructs are outside the local demo translator’s supported subset.'),
+          false
+        );
+        K.ui.showError(
+          stateEl,
+          live
+            ? 'The AI backend could not produce a reliable equivalent. Review the limitations below; no partial code was presented as a successful translation.'
+            : 'An accurate conversion is not possible for this input in demo mode. See the limitations below — nothing was silently mistranslated.',
+          run
+        );
         $('#trRun').disabled = false;
         return;
       }
