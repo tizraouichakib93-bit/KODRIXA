@@ -15,14 +15,19 @@ for (const file of ["languages.js", "synth.js", "generate.js"]) {
 
 const K = context.window.KX;
 
-test("the registry exposes all 15 advertised languages", () => {
-  assert.equal(K.languages.LANGS.length, 15);
+test("the registry exposes all 30 advertised languages", () => {
+  assert.equal(K.languages.LANGS.length, 30);
   assert.equal(new Set(K.languages.ids).size, 15);
 });
 
-test("the local generator returns non-empty output for every registered language", () => {
+test("the local generator is enabled only for languages with verified emitters", () => {
   for (const language of K.languages.ids) {
     const result = K.generate.run("count to 5", language);
+    if (K.languages.get(language).aiOnly) {
+      assert.equal(result.supported, false, language + " must require live AI until a local emitter is verified");
+      assert.equal(result.code, "");
+      continue;
+    }
     assert.equal(result.supported, true, language + " should support the curated count pattern");
     assert.ok(typeof result.code === "string" && result.code.trim().length > 0,
       language + " returned an empty program");
@@ -37,6 +42,19 @@ test("the local generator returns non-empty output for every registered language
     } else {
       assert.match(result.code, /\bfor\b/, language + " should contain the counting loop");
     }
+  }
+});
+
+test("all AI-only languages are registered as live-backend capabilities", () => {
+  const expected = [
+    "dart", "scala", "r", "lua", "perl", "bash", "powershell", "elixir",
+    "haskell", "julia", "matlab", "objectivec", "fsharp", "vbnet", "groovy"
+  ];
+  for (const language of expected) {
+    const metadata = K.languages.get(language);
+    assert.equal(metadata.aiOnly, true, language);
+    assert.equal(metadata.cap.gen, "full", language);
+    assert.equal(metadata.cap.translate, "full", language);
   }
 });
 
