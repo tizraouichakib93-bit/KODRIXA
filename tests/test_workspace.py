@@ -1,0 +1,57 @@
+import pathlib
+import tempfile
+import unittest
+
+from backend.auth import AuthStore
+from backend.workspace import WorkspaceConflict, WorkspaceError, WorkspaceStore
+
+
+class WorkspaceStoreTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        path = str(pathlib.Path(self.temp.name) / "kodrixa.sqlite3")
+        self.auth = AuthStore(path)
+        self.store = WorkspaceStore(path)
+        self.alice = self.auth.register("alice@example.com", "SecurePassword123")
+        self.bob = self.auth.register("bob@example.com", "SecurePassword123")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def payload(self, **extra):
+        value = {"title": "My project", "description": "A demo", "language": "python", "code": "print('hi')"}
+        value.update(extra)
+        return value
+
+    def test_project_and_revisions_are_saved_for_owner(self):
+        project = self.store.save_project(self.alice["id"], self.payload())
+        self.assertEqual(project["version"], 1)
+        updated = self.store.save_project(
+            self.alice["id"], self.payload(id=project["id"], version=1, code="print('hello')")
+        )
+        self.assertEqual(updated["version"], 2)
+        self.assertEqual(self.store.get_project(self.alice["id"], project["id"])["code"], "print('hello')")
+        self.assertEqual([r["version"] for r in self.store.list_revisions(self.alice["id"], project["id"])], [2, 1])
+
+    def test_users_cannot_read_update_or_delete_another_users_project(self):
+        project = self.store.save_project(self.alice["id"], self.payload())
+        self.assertIsNone(self.store.get_project(self.bob["id"], project["id"]))
+        self.assertFalse(self.store.delete_project(self.bob["id"], project["id"]))
+        with self.assertRaises(WorkspaceError):
+            self.store.save_project(self.bob["id"], self.payload(id=project["id"], version=1))
+
+    def test_stale_version_is_rejected(self):
+        project = self.store.save_project(self.alice["id"], self.payload())
+        self.store.save_project(self.alice["id"], self.payload(id=project["id"], version=1, code="new"))
+        with self.assertRaises(WorkspaceConflict):
+            self.store.save_project(self.alice["id"], self.payload(id=project["id"], version=1, code="stale"))
+
+    def test_limits_are_validated(self):
+        with self.assertRaises(WorkspaceError):
+            self.store.save_project(self.alice["id"], self.payload(title=" "))
+        with self.assertRaises(WorkspaceError):
+            self.store.save_project(self.alice["id"], self.payload(code="x" * (256 * 1024 + 1)))
+
+
+if __name__ == "__main__":
+    unittest.main()
