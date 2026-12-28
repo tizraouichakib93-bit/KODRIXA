@@ -49,7 +49,11 @@ For registration and sign-in, the browser first obtains a CSRF token, then submi
 - Provider responses are capped at 512 KiB. Normalized model output is capped at 256 KiB and individual fields/lists are bounded.
 - The static server disables directory listings and blocks dotfiles and sensitive backend/configuration extensions.
 
-## 4. Output-quality boundary
+## 4. Language support model
+
+The registry contains 30 languages. The original 15 have local demo profiles for a limited subset of patterns. The additional 15 (Dart, Scala, R, Lua, Perl, Bash, PowerShell, Elixir, Haskell, Julia, MATLAB, Objective-C, F#, VB.NET and Groovy) are live-AI-only: the backend accepts them and supplies language-specific prompting, but the browser deliberately refuses to fabricate local generation or translation without a verified parser/emitter. They require an authenticated, configured backend. Demo-mode debugging/explanation for these languages is limited and is not represented as compiler validation.
+
+## 5. Output-quality boundary
 
 Model text is untrusted output. Each operation is normalized to the JSON shape expected by the frontend before it is returned:
 
@@ -62,7 +66,7 @@ Model text is untrusted output. Each operation is normalized to the JSON shape e
 
 These checks improve response integrity, but they do **not** prove that generated or translated programs compile or behave correctly. KODRIXA does not execute arbitrary user/model code on the server. Code still needs language-specific compilation and tests before production use.
 
-## 5. Performance and reliability decisions
+## 6. Performance and reliability decisions
 
 - SQLite WAL mode allows concurrent reads while short writes are in progress; a busy timeout reduces transient lock failures.
 - Indexes support session expiry cleanup and per-user session lookup.
@@ -70,7 +74,7 @@ These checks improve response integrity, but they do **not** prove that generate
 - Request, provider-response and model-output limits bound memory use at the API boundary.
 - The implementation uses Python's standard library to keep setup small and dependencies minimal.
 
-## 6. Deployment requirements and known limits
+## 7. Deployment requirements and known limits
 
 1. GitHub Pages can serve the static frontend, but it cannot run the Python API. Live accounts and AI require the frontend and backend to be deployed under the same origin.
 2. Use HTTPS, set `KODRIXA_COOKIE_SECURE=1`, and set `KODRIXA_ALLOWED_HOSTS` to the public hostname (comma-separated hostnames only).
@@ -80,6 +84,6 @@ These checks improve response integrity, but they do **not** prove that generate
 6. Email verification, password reset/recovery, MFA, project persistence, billing and production account support are not implemented yet.
 7. Restrict `KODRIXA_API_BASE` to a provider you trust and keep the provider key only in server environment variables.
 
-## 7. Validation
+## 8. Validation
 
 The GitHub Actions workflow checks every frontend JavaScript file with Node, runs frontend generation smoke tests, compiles backend Python modules, and runs the unit and HTTP-route test suite. The frontend tests verify all 15 registry entries, non-empty local demo output for every registered language on a supported pattern, real JavaScript Fibonacci output and honest rejection of unsupported free-form requests. The backend tests cover language-specific prompt coverage, payload validation, model-output normalization, line accuracy, origin/host enforcement, registration, cookie/session behavior, CSRF rejection, password hashing and session limits. These are smoke and boundary tests, not a claim that every language output has been compiled.
