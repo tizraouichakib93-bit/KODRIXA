@@ -166,10 +166,10 @@ window.KX = window.KX || {};
       ['as','assert','break','case','catch','class','const','continue','def','default','do','else','enum','extends','false','finally','for','if','implements','import','in','instanceof','interface','new','null','package','private','protected','public','return','static','super','switch','this','throw','throws','trait','true','try','while'],
       ['int','long','double','float','boolean','String','List','Map','Set','Closure'],
       ['println','print','each','collect','findAll','inject','size','toInteger']),
-    aiLanguage('objectivec', 'Objective-C', 'm', 'text/x-objectivec', '//',
-      ['@interface','@implementation','@end','@property','@synthesize','@autoreleasepool','class','const','else','for','if','import','in','return','self','static','while'],
-      ['BOOL','NSInteger','NSUInteger','NSString','NSArray','NSDictionary','NSObject','id','void','int'],
-      ['NSLog','alloc','init','release','count','addObject','objectAtIndex'])
+    aiLanguage('ocaml', 'OCaml', 'ml', 'text/x-ocaml', '(*',
+      ['and','as','assert','begin','class','constraint','do','done','downto','else','end','exception','external','false','for','fun','function','functor','if','in','include','inherit','initializer','lazy','let','match','method','module','mutable','new','object','of','open','private','rec','sig','struct','then','to','true','try','type','val','virtual','when','while','with'],
+      ['int','float','bool','char','string','list','array','option','result','unit'],
+      ['print_endline','print_string','List.map','List.filter','List.fold_left','Array.length'])
   );
   const byId = {};
   LANGS.forEach((l) => { byId[l.id] = l; });
