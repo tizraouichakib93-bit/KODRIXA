@@ -19,7 +19,16 @@
   const stateEl = $('#dbgState'), resultsEl = $('#dbgResults'), fixedWrap = $('#dbgFixedWrap'), summaryEl = $('#dbgSummary');
 
   function paintCap() {
-    const cap = K.languages.get(langDd.getValue()).cap.debug;
+    const language = K.languages.get(langDd.getValue());
+    const cap = language.cap.debug;
+    if (K.api.isLive()) {
+      $('#dbgCapNote').textContent = 'Live AI analysis is enabled. Findings are model-generated diagnostics, not a compiler result; run the code in its own toolchain to verify behavior.';
+      return;
+    }
+    if (language.aiOnly) {
+      $('#dbgCapNote').textContent = 'Local demo support is limited to generic structural checks. Select Live AI mode for language-aware debugging; KODRIXA does not execute this code.';
+      return;
+    }
     $('#dbgCapNote').innerHTML = cap === 'full'
       ? 'Syntax heuristics: brackets, strings, terminators, colons, const reassignment and assignment-in-condition. This is a static check, not a compiler.'
       : 'Limited support for ' + escapeHtml(K.languages.get(langDd.getValue()).name) + ': structural checks only (brackets / strings). Dialect-specific rules are not covered in demo mode.';
@@ -102,5 +111,5 @@
     $('#dbgRun').disabled = false;
   }
   $('#dbgRun').addEventListener('click', run);
-  paintCap();
+  K.api.onMode(paintCap);
 })();
