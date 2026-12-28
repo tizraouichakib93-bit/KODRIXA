@@ -38,6 +38,7 @@ For registration and sign-in, the browser first obtains a CSRF token, then submi
 ## 3. Security controls in this branch
 
 - Passwords are stored as per-user salted scrypt hashes; plaintext passwords are never stored.
+- The SQLite account database is forced to owner-only mode (`0600`) on POSIX systems; startup fails closed if that private mode cannot be enforced.
 - Session tokens are random, are sent in an HttpOnly cookie, and are stored in SQLite only as SHA-256 hashes.
 - Session cookies use `SameSite=Strict`; enable `KODRIXA_COOKIE_SECURE=1` when served over HTTPS.
 - Sessions expire after seven days. The store retains at most ten active sessions per user.
