@@ -45,13 +45,14 @@
       return;
     }
     try {
-      const revisions = await K.api.workspace.revisions(currentProject.id);
-      revisionSelect.innerHTML = revisions.map((revision) =>
+      const revisions = (await K.api.workspace.revisions(currentProject.id))
+        .filter((revision) => revision.version < currentProject.version);
+      revisionSelect.innerHTML = '<option value="">Choose previous version…</option>' + revisions.map((revision) =>
         '<option value="' + revision.version + '">v' + revision.version + ' · ' +
         escapeHtml(new Date(revision.created_at * 1000).toLocaleString()) + '</option>'
-      ).join('') || '<option value="">No versions</option>';
+      ).join('');
       revisionSelect.disabled = revisions.length === 0;
-      restoreRevisionButton.disabled = revisions.length === 0;
+      restoreRevisionButton.disabled = true;
     } catch (error) {
       revisionSelect.innerHTML = '<option value="">Versions unavailable</option>';
       revisionSelect.disabled = true;
