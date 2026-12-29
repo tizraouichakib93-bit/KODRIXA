@@ -1298,8 +1298,9 @@ def validate_runtime_config(host=None):
         if len(rate_secret.encode("utf-8")) < 32:
             raise RuntimeError("Public binding requires KODRIXA_RATE_LIMIT_SECRET with at least 32 bytes.")
         redis_parts = urlsplit(redis_url_value)
-        if redis_parts.scheme not in ("redis", "rediss") or not redis_parts.hostname or not redis_parts.password:
-            raise RuntimeError("Public binding requires an authenticated Redis URL.")
+        if (redis_parts.scheme not in ("redis", "rediss") or not redis_parts.hostname or
+                not redis_parts.password or redis_parts.query or redis_parts.fragment):
+            raise RuntimeError("Public binding requires an authenticated Redis URL without query or fragment options.")
         if redis_parts.scheme == "redis":
             redis_host = redis_parts.hostname.lower()
             try:
