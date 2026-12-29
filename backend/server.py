@@ -823,6 +823,17 @@ class Handler(SimpleHTTPRequestHandler):
             else:
                 self._send_json({"projects": WORKSPACE.list_projects(session["user"]["id"])})
             return
+        revision_match = re.fullmatch(r"/api/workspace/projects/([1-9][0-9]*)/revisions/([1-9][0-9]*)", path)
+        if revision_match:
+            session = self._current_session()
+            if not session:
+                self._send_json({"error": "Sign in to access your projects."}, 401)
+            else:
+                revision = WORKSPACE.get_revision(
+                    session["user"]["id"], int(revision_match.group(1)), int(revision_match.group(2))
+                )
+                self._send_json({"revision": revision} if revision else {"error": "Revision not found."}, 200 if revision else 404)
+            return
         project_match = re.fullmatch(r"/api/workspace/projects/([1-9][0-9]*)(/revisions)?", path)
         if project_match:
             session = self._current_session()
