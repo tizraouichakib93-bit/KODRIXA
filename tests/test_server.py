@@ -168,11 +168,17 @@ class PayloadValidationTests(unittest.TestCase):
             os.environ["KODRIXA_ALLOWED_HOSTS"] = "app.example.com"
             with self.assertRaisesRegex(RuntimeError, "shared Redis"):
                 server.validate_runtime_config("0.0.0.0")
-            os.environ["KODRIXA_REDIS_URL"] = "redis://redis:6379/0"
             os.environ["KODRIXA_RATE_LIMIT_SECRET"] = "r" * 32
+            os.environ["KODRIXA_REDIS_URL"] = "redis://redis:6379/0"
+            with self.assertRaisesRegex(RuntimeError, "authenticated Redis"):
+                server.validate_runtime_config("0.0.0.0")
+            os.environ["KODRIXA_REDIS_URL"] = "redis://:secret@redis:6379/0"
             with patch.object(server, "RedisRateLimiter", return_value=object()) as limiter:
                 self.assertTrue(server.validate_runtime_config("0.0.0.0"))
-                limiter.assert_called_once_with("redis://redis:6379/0", "r" * 32)
+                limiter.assert_called_once_with("redis://:secret@redis:6379/0", "r" * 32)
+            os.environ["KODRIXA_REDIS_URL"] = "redis://:secret@cache.example.com:6379/0"
+            with self.assertRaisesRegex(RuntimeError, "TLS"):
+                server.validate_runtime_config("0.0.0.0")
         finally:
             for name, value in previous.items():
                 if value is None:
