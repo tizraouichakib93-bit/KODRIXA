@@ -165,6 +165,16 @@ class WorkspaceStore:
             ).fetchone()
         return self._project(row)
 
+    def get_revision(self, user_id, project_id, version):
+        with self._db() as db:
+            row = db.execute(
+                "SELECT r.version,r.title,r.description,r.language,r.code,r.created_at "
+                "FROM project_revisions r JOIN projects p ON p.id=r.project_id "
+                "WHERE r.project_id=? AND r.user_id=? AND p.user_id=? AND r.version=?",
+                (project_id, user_id, user_id, version),
+            ).fetchone()
+        return dict(row) if row else None
+
     def delete_project(self, user_id, project_id):
         with self._db() as db:
             return db.execute(
