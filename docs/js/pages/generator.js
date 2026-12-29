@@ -26,7 +26,7 @@
 
   function setSaveStatus(message) { if (saveStatus) saveStatus.textContent = message; }
   function projectTitle() {
-    const first = (desc.value.trim().split(/[\\r\\n.!?]/)[0] || 'Untitled project').trim();
+    const first = (desc.value.trim().split(/[\r\n.!?]/)[0] || 'Untitled project').trim();
     return first.slice(0, 120) || 'Untitled project';
   }
   function renderProjects(projects) {
@@ -72,6 +72,13 @@
     if (saving) { pendingSave = true; return; }
     clearTimeout(saveTimer);
     saveTimer = null;
+    if (currentProject &&
+        currentProject.description === desc.value &&
+        currentProject.language === langDd.getValue() &&
+        currentProject.code === editor.getValue()) {
+      setSaveStatus('Saved · version ' + currentProject.version);
+      return;
+    }
     saving = true;
     pendingSave = false;
     setSaveStatus('Saving…');
