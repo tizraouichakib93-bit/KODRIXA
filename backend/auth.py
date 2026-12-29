@@ -39,20 +39,16 @@ class AuthStore:
     def __init__(self, path):
         self.path = path
         parent = os.path.dirname(os.path.abspath(path))
-        # SQLite WAL/SHM sidecars can contain account and project data. Restrict
-        # directory traversal and sidecar creation before opening the database.
+        # SQLite WAL/SHM sidecars can contain account and project data.
+        # A restrictive umask protects their creation without changing the
+        # permissions of an existing source-code or home directory.
         if os.name == "posix":
             os.umask(0o077)
         os.makedirs(parent, mode=0o700, exist_ok=True)
         if os.name == "posix":
             parent_stat = os.stat(parent)
-            if parent_stat.st_uid == os.geteuid():
-                os.chmod(parent, 0o700)
-                parent_stat = os.stat(parent)
-                if parent_stat.st_mode & 0o077:
-                    raise RuntimeError("KODRIXA database directory permissions are not private (expected mode 0700).")
-            elif not parent_stat.st_mode & 0o1000:
-                raise RuntimeError("KODRIXA database directory must be private or a sticky shared directory.")
+            if parent_stat.st_mode & 0o022 and not parent_stat.st_mode & 0o1000:
+                raise RuntimeError("KODRIXA database directory must not be group/world writable unless it is sticky.")
         with self._db() as db:
             db.execute("PRAGMA journal_mode = WAL")
             db.executescript("""
