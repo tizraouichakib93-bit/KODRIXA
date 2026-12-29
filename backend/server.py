@@ -1202,7 +1202,8 @@ def parse_trusted_proxy_cidrs(value):
 
 
 def validate_runtime_config(host=None):
-    """Fail closed when production security dependencies or edge settings are missing."""
+    """Fail closed when public listeners lack HTTPS, host validation, or shared limits."""
+    global SHARED_RATE_LIMITER
     host = host if host is not None else os.environ.get("KODRIXA_HOST", "127.0.0.1")
     try:
         is_loopback = ipaddress.ip_address(host.strip("[]")).is_loopback
@@ -1279,10 +1280,15 @@ def validate_runtime_config(host=None):
             raise RuntimeError("KODRIXA_SMTP_PORT must be a valid port.") from exc
         if not 1 <= smtp_port <= 65535:
             raise RuntimeError("KODRIXA_SMTP_PORT must be between 1 and 65535.")
-        global SHARED_RATE_LIMITER
-        SHARED_RATE_LIMITER = RedisRateLimiter(
-            os.environ["KODRIXA_REDIS_URL"], os.environ["KODRIXA_RATE_LIMIT_SECRET"]
-        )
+    if not is_loopback:
+        redis_url_value = os.environ.get("KODRIXA_REDIS_URL", "").strip()
+        rate_secret = os.environ.get("KODRIXA_RATE_LIMIT_SECRET", "")
+        if not redis_url_value:
+            raise RuntimeError("Public binding requires a shared Redis rate limiter.")
+        if len(rate_secret.encode("utf-8")) < 32:
+            raise RuntimeError("Public binding requires KODRIXA_RATE_LIMIT_SECRET with at least 32 bytes.")
+        # Public deployments must not fall back to per-process in-memory limits.
+        SHARED_RATE_LIMITER = RedisRateLimiter(redis_url_value, rate_secret)
     return True
 
 
