@@ -1297,6 +1297,17 @@ def validate_runtime_config(host=None):
             raise RuntimeError("Public binding requires a shared Redis rate limiter.")
         if len(rate_secret.encode("utf-8")) < 32:
             raise RuntimeError("Public binding requires KODRIXA_RATE_LIMIT_SECRET with at least 32 bytes.")
+        redis_parts = urlsplit(redis_url_value)
+        if redis_parts.scheme not in ("redis", "rediss") or not redis_parts.hostname or not redis_parts.password:
+            raise RuntimeError("Public binding requires an authenticated Redis URL.")
+        if redis_parts.scheme == "redis":
+            redis_host = redis_parts.hostname.lower()
+            try:
+                redis_is_private = ipaddress.ip_address(redis_host).is_private or ipaddress.ip_address(redis_host).is_loopback
+            except ValueError:
+                redis_is_private = redis_host in ("redis", "localhost")
+            if not redis_is_private:
+                raise RuntimeError("Public binding requires TLS (rediss) for non-private Redis hosts.")
         # Public deployments must not fall back to per-process in-memory limits.
         SHARED_RATE_LIMITER = RedisRateLimiter(redis_url_value, rate_secret)
     return True
