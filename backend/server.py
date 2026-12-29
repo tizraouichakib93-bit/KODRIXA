@@ -800,6 +800,13 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
+        is_workspace_read = (
+            path == "/api/workspace/projects"
+            or re.fullmatch(r"/api/workspace/projects/[1-9][0-9]{0,9}(?:/revisions(?:/[1-9][0-9]{0,9})?)?", path)
+        )
+        if is_workspace_read and self._rate_limited("workspace-read", 120, 60):
+            self._send_json({"error": "Too many project read requests. Please wait before trying again."}, 429)
+            return
         if path == "/api/health":
             self._send_json({
                 "configured": configured(),
