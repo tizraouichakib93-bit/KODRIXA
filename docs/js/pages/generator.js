@@ -47,6 +47,8 @@
   async function persistProject() {
     if (loadingProject || !editor) return;
     if (saving) { pendingSave = true; return; }
+    clearTimeout(saveTimer);
+    saveTimer = null;
     saving = true;
     pendingSave = false;
     setSaveStatus('Saving…');
