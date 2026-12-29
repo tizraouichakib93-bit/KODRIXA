@@ -159,6 +159,11 @@ class WorkspaceStore:
                 "VALUES(?,?,?,?,?,?,?,?)",
                 (project_id, user_id, version, title, description, language, code, now),
             )
+            db.execute(
+                "DELETE FROM project_revisions WHERE project_id=? AND version <= "
+                "(SELECT MAX(version)-100 FROM project_revisions WHERE project_id=?)",
+                (project_id, project_id),
+            )
             row = db.execute(
                 "SELECT id,title,description,language,code,version,created_at,updated_at "
                 "FROM projects WHERE id=? AND user_id=?", (project_id, user_id)
