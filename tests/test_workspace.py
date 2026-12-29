@@ -59,14 +59,22 @@ class WorkspaceStoreTests(unittest.TestCase):
             self.store.save_project(self.alice["id"], self.payload(code="x" * (256 * 1024 + 1)))
 
     @unittest.skipUnless(os.name == "posix", "POSIX file permissions are required")
-    def test_auth_database_directory_is_restricted_for_sqlite_sidecars(self):
-        parent = pathlib.Path(self.temp.name) / "shared"
+    def test_auth_database_files_are_private_without_changing_parent_directory(self):
+        parent = pathlib.Path(self.temp.name) / "app-data"
         parent.mkdir(mode=0o755)
         parent.chmod(0o755)
         path = str(parent / "private.sqlite3")
         AuthStore(path)
-        self.assertEqual(parent.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(parent.stat().st_mode & 0o777, 0o755)
         self.assertEqual(pathlib.Path(path).stat().st_mode & 0o777, 0o600)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX file permissions are required")
+    def test_auth_rejects_non_sticky_group_writable_database_directory(self):
+        parent = pathlib.Path(self.temp.name) / "shared-writable"
+        parent.mkdir(mode=0o775)
+        parent.chmod(0o775)
+        with self.assertRaisesRegex(RuntimeError, "group/world writable"):
+            AuthStore(str(parent / "private.sqlite3"))
 
 
 if __name__ == "__main__":
