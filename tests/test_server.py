@@ -179,6 +179,9 @@ class PayloadValidationTests(unittest.TestCase):
             os.environ["KODRIXA_REDIS_URL"] = "redis://:secret@cache.example.com:6379/0"
             with self.assertRaisesRegex(RuntimeError, "TLS"):
                 server.validate_runtime_config("0.0.0.0")
+            os.environ["KODRIXA_REDIS_URL"] = "rediss://:secret@cache.example.com:6379/0?ssl_cert_reqs=none"
+            with self.assertRaisesRegex(RuntimeError, "query or fragment"):
+                server.validate_runtime_config("0.0.0.0")
         finally:
             for name, value in previous.items():
                 if value is None:
