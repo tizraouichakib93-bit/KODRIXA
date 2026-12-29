@@ -1,37 +1,40 @@
 # KODRIXA deployment
 
-KODRIXA has two supported deployment targets with different roles:
+KODRIXA currently has two deployment modes with different capabilities:
 
-- **GitHub Pages** publishes the static frontend from `docs/`. It runs the browser-based demo engine.
-- **Wasmer** runs the Python backend from `backend/server.py` using the repository Dockerfile. This is the deployment that provides the authenticated live-AI API and account features.
+- **GitHub Pages** publishes the static frontend from `docs/`. It runs the browser-based demo engine only.
+- **Single-host Docker Compose** runs the Python backend, Redis rate limiter, reverse proxy, and SQLite account/workspace database on one host with a durable Docker volume.
 
 ## GitHub Pages
 
-The `.github/workflows/pages.yml` workflow publishes `docs/` whenever changes reach `main`.
-In the repository settings, set **Pages → Build and deployment → Source** to **GitHub Actions**.
-The Pages copy is a static/demo deployment. It does not run Python or host the account database. It cannot provide account-backed project sync by itself.
+The `.github/workflows/pages.yml` workflow publishes `docs/` when changes reach `main`.
+In repository settings, set **Pages → Build and deployment → Source** to **GitHub Actions**.
 
-## Wasmer backend
+The Pages copy is a static/demo deployment. It does not run Python, authenticate against the backend, or host the account database. It cannot provide account-backed project sync by itself.
 
-Deploy the repository's `Dockerfile` as a container service on Wasmer, exposing port `8000`.
-Configure the service's persistent storage at `/data` and set `KODRIXA_DB_PATH=/data/kodrixa.sqlite3`.
-Use the production environment variables documented in `.env.example`; generate fresh secrets for each environment.
-Set `KODRIXA_HOST=0.0.0.0`, `KODRIXA_PORT=8000`, `KODRIXA_ENV=production`,
-`KODRIXA_COOKIE_SECURE=1`, `KODRIXA_ALLOWED_HOSTS` to the Wasmer public hostname,
-and configure Redis, SMTP, the Fernet MFA key, and trusted proxy CIDRs as required by
-the production validation in `backend/server.py`.
+## Single-host Docker Compose
 
-The workspace feature adds per-user projects, saved source code, and revision history to the same SQLite database as accounts. Keep `/data` on persistent storage and keep the same `KODRIXA_DB_PATH` across restarts and redeployments; ephemeral container storage will lose projects. The generator page autosaves to this backend after sign-in. Cross-device sync works only when every device uses this same Wasmer-hosted origin and database.
+The current backend uses SQLite for accounts, sessions, projects, and project revisions. SQLite is intended here for a single backend host with a durable local/block-backed disk.
 
-Do not copy a production database, provider key, SMTP password, or encryption key into
-the Git repository or the GitHub Pages environment.
+1. Copy `.env.example` to `.env`.
+2. Set a real `KODRIXA_DOMAIN` and generate unique secrets for Redis, rate limiting, and MFA.
+3. Set the AI provider key and SMTP credentials only if those services are required.
+4. Start the stack with `docker compose up -d --build`.
+5. Keep the Docker named volume `kodrixa_data` attached to `/data`; keep `KODRIXA_DB_PATH=/data/kodrixa.sqlite3` unchanged across upgrades.
+6. Back up the database and test a restore before relying on it for user data.
 
-## Important origin boundary
+The compose stack is a single-host deployment design. Do not run multiple independent app containers against the same SQLite file.
 
-The GitHub Pages site and the Wasmer service are separate origins. The Pages copy
-therefore remains a static/demo frontend; its relative `api/` requests do not
-automatically reach the Wasmer service, and browser third-party-cookie restrictions
-make account sessions unsafe to assume across these origins. Use the Wasmer-hosted
-site as the full-stack/live-AI deployment until a deliberate same-site custom-domain
-architecture and corresponding CORS, cookie, CSRF, and API-base configuration are
-implemented and tested.
+## Wasmer Edge: not ready for the current SQLite backend
+
+Do **not** deploy the current SQLite backend by mounting a Wasmer Edge volume at `/data`. Wasmer documents that Edge volumes currently have read-write-many semantics and are not well-suited to databases requiring a single writer. Edge app instances are also stateless/ephemeral and automatically scale.
+
+To support Wasmer Edge safely, KODRIXA still needs a separate production database implementation using Wasmer's managed PostgreSQL connection variables (`DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USERNAME`, `DB_PASSWORD`), a migration path that preserves existing users and sessions, and a shared rate-limit implementation compatible with Edge instances. The current application still uses SQLite and Redis; setting a volume path alone does not make it Wasmer Edge compatible.
+
+Until that migration and its integration tests are complete, use the single-host Docker Compose deployment for account-backed project saving, or keep the GitHub Pages deployment in demo mode.
+
+## Data safety
+
+The workspace feature stores each user's projects and code in the same database as account data and keeps up to 100 recent revisions per project. The API checks ownership on every project and revision read/write. The database file itself must never be committed to Git or served from the public `docs/` directory.
+
+Never put a production database, provider key, SMTP password, Redis password, or MFA encryption key in the Git repository or GitHub Pages environment.
