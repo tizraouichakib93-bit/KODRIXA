@@ -17,6 +17,7 @@ test("only the HTTPS edge publishes public host ports", () => {
   const caddy = compose.slice(caddyStart, compose.indexOf("\nnetworks:"));
 
   assert.match(app, /expose:\s*\n\s*- "8000"/);
+  assert.match(app, /headers=\{\x27Host\x27: os\.environ\[\x27KODRIXA_DOMAIN\x27\]\}/, "the internal health check must use an allowlisted Host header");
   assert.match(compose, /volume-init:[\s\S]*chown -R 10001:10001 \/app-data \/redis-data/);
   assert.match(app, /volume-init:[\s\S]*service_completed_successfully/);
   assert.match(redis, /user: "10001:10001"/);
