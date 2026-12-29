@@ -23,7 +23,7 @@ The current backend uses SQLite for accounts, sessions, projects, and project re
 5. Keep the Docker named volume `kodrixa_data` attached to `/data`; keep `KODRIXA_DB_PATH=/data/kodrixa.sqlite3` unchanged across upgrades.
 6. Back up the database and test a restore before relying on it for user data.
 
-The backend refuses to bind to a public interface unless HTTPS-only cookies, an explicit host allowlist, and a shared Redis rate limiter with a 32-byte secret are configured. Public deployments never fall back to per-process in-memory rate limits. Production mode additionally validates the Redis credentials, MFA encryption key, trusted proxy, public URL, and SMTP configuration.
+The backend refuses to bind to a public interface unless HTTPS-only cookies, an explicit host allowlist, and an authenticated shared Redis rate limiter with a 32-byte secret are configured. Non-private Redis hosts must use TLS (`rediss://`). Public deployments never fall back to per-process in-memory rate limits. Production mode additionally validates the Redis credentials, MFA encryption key, trusted proxy, public URL, and SMTP configuration.
 
 The compose stack is a single-host deployment design. Do not run multiple independent app containers against the same SQLite file.
 The backend restricts the database directory to POSIX mode `0700`, the SQLite database file to `0600`, and applies a restrictive process umask before SQLite opens the database so WAL/SHM sidecars are not created with permissive defaults. Keep the volume private and do not mount it into the reverse proxy or static web container.
