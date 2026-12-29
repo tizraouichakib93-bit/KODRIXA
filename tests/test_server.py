@@ -463,6 +463,7 @@ class AuthenticationRouteIntegrationTests(unittest.TestCase):
         self.previous_hosts = os.environ.get("KODRIXA_ALLOWED_HOSTS")
         self.previous_key = os.environ.get("KODRIXA_API_KEY")
         self.previous_cookie_secure = os.environ.get("KODRIXA_COOKIE_SECURE")
+        self.previous_mfa_key = os.environ.get("KODRIXA_MFA_ENCRYPTION_KEY")
         os.environ["KODRIXA_ALLOWED_HOSTS"] = "127.0.0.1,localhost"
         os.environ["KODRIXA_API_KEY"] = ""
         os.environ.pop("KODRIXA_COOKIE_SECURE", None)
@@ -496,6 +497,10 @@ class AuthenticationRouteIntegrationTests(unittest.TestCase):
             os.environ.pop("KODRIXA_COOKIE_SECURE", None)
         else:
             os.environ["KODRIXA_COOKIE_SECURE"] = self.previous_cookie_secure
+        if self.previous_mfa_key is None:
+            os.environ.pop("KODRIXA_MFA_ENCRYPTION_KEY", None)
+        else:
+            os.environ["KODRIXA_MFA_ENCRYPTION_KEY"] = self.previous_mfa_key
         self.temp.cleanup()
 
     def request(self, method, path, payload=None, headers=None):
@@ -717,6 +722,35 @@ class AuthenticationRouteIntegrationTests(unittest.TestCase):
         connection.close()
         self.assertEqual(response.status, 400)
         self.assertIn("Content-Length", data["error"])
+
+    def test_mfa_setup_and_verification_attempts_are_rate_limited_per_account(self):
+        from cryptography.fernet import Fernet
+
+        os.environ["KODRIXA_MFA_ENCRYPTION_KEY"] = Fernet.generate_key().decode("ascii")
+        session, csrf_cookie, csrf_token = self.register_session(
+            "mfa-limit-" + uuid.uuid4().hex + "@example.com"
+        )
+        headers = {
+            "Origin": self.origin,
+            "Cookie": "kx_session=" + session + "; kx_csrf=" + csrf_cookie,
+            "X-CSRF-Token": csrf_token,
+        }
+        status, _, _ = self.request(
+            "POST", "/api/auth/mfa/setup",
+            {"password": "StrongPassword123"}, headers,
+        )
+        self.assertEqual(status, 200)
+
+        for _ in range(server.MFA_ACCOUNT_RATE_LIMIT - 1):
+            status, _, _ = self.request(
+                "POST", "/api/auth/mfa/enable", {"code": "999999"}, headers,
+            )
+            self.assertEqual(status, 400)
+        status, data, _ = self.request(
+            "POST", "/api/auth/mfa/enable", {"code": "999999"}, headers,
+        )
+        self.assertEqual(status, 429)
+        self.assertIn("MFA attempts", data["error"])
 
     def test_login_attempts_are_rate_limited_separately(self):
         status, csrf_data, headers = self.request("GET", "/api/auth/csrf")
