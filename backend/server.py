@@ -574,12 +574,36 @@ class Handler(SimpleHTTPRequestHandler):
         value = self.headers.get(name)
         return [] if value is None else [value]
 
+    def _request_host_allowed(self):
+        """Validate Host on every request, not only state-changing API calls."""
+        hosts = self._header_values("Host")
+        if len(hosts) != 1 or not hosts[0]:
+            return False
+        try:
+            parsed = urlsplit("//" + hosts[0])
+            if (not parsed.hostname or parsed.username or parsed.password or
+                    parsed.path or parsed.query or parsed.fragment):
+                return False
+            # Accessing .port also rejects malformed port numbers.
+            _ = parsed.port
+            configured = os.environ.get("KODRIXA_ALLOWED_HOSTS")
+            if configured is not None:
+                allowed = parse_allowed_hosts(configured)
+            else:
+                allowed = {"localhost", "127.0.0.1", "::1"}
+                bind_host = os.environ.get("KODRIXA_HOST", "127.0.0.1").strip("[]").lower()
+                if bind_host not in ("0.0.0.0", "::", ""):
+                    allowed.update(parse_allowed_hosts(bind_host))
+            return parsed.hostname.rstrip(".").lower() in allowed
+        except (ValueError, RuntimeError):
+            return False
+
     def _same_origin(self):
         origins = self._header_values("Origin")
         hosts = self._header_values("Host")
         # Ambiguous duplicate security headers are rejected, not silently
         # interpreted differently by this server and an upstream proxy.
-        if len(origins) != 1 or len(hosts) != 1:
+        if len(origins) != 1 or len(hosts) != 1 or not self._request_host_allowed():
             return False
         origin = origins[0]
         host_header = hosts[0]
@@ -595,22 +619,11 @@ class Handler(SimpleHTTPRequestHandler):
                     parsed.query or parsed.fragment or not host_parts.hostname or
                     host_parts.username or host_parts.password):
                 return False
-            # Accessing .port also rejects malformed port numbers.
-            if parsed.port != host_parts.port:
+            if parsed.port != host_parts.port or parsed.netloc.lower() != host_header.lower():
                 return False
-            if parsed.netloc.lower() != host_header.lower():
-                return False
-            configured = os.environ.get("KODRIXA_ALLOWED_HOSTS")
-            if configured is not None:
-                allowed = parse_allowed_hosts(configured)
-            else:
-                allowed = {"localhost", "127.0.0.1", "::1"}
-                bind_host = os.environ.get("KODRIXA_HOST", "127.0.0.1").strip("[]").lower()
-                if bind_host not in ("0.0.0.0", "::", ""):
-                    allowed.update(parse_allowed_hosts(bind_host))
             if os.environ.get("KODRIXA_COOKIE_SECURE") == "1" and parsed.scheme != "https":
                 return False
-            return host_parts.hostname.rstrip(".").lower() in allowed
+            return True
         except (ValueError, RuntimeError):
             return False
 
@@ -799,6 +812,9 @@ class Handler(SimpleHTTPRequestHandler):
         return None
 
     def do_GET(self):
+        if not self._request_host_allowed():
+            self._send_json({"error": "Unrecognized host."}, 400)
+            return
         path = self.path.split("?", 1)[0]
         is_workspace_read = (
             path == "/api/workspace/projects"
@@ -866,6 +882,9 @@ class Handler(SimpleHTTPRequestHandler):
         super().do_GET()
 
     def do_HEAD(self):
+        if not self._request_host_allowed():
+            self.send_error(400, "Unrecognized host")
+            return
         if self._blocked_static() or self.path.split("?", 1)[0].startswith("/api/"):
             self.send_error(403, "Not served")
             return
