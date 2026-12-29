@@ -33,10 +33,10 @@ import urllib.error
 import urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from auth import AuthError, AuthStore
-from workspace import WorkspaceConflict, WorkspaceError, WorkspaceStore
-from security_features import RedisRateLimiter, provisioning_uri, send_password_reset_email
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from backend.auth import AuthError, AuthStore
+from backend.workspace import WorkspaceConflict, WorkspaceError, WorkspaceStore
+from backend.security_features import RedisRateLimiter, provisioning_uri, send_password_reset_email
 
 # Serve the frontend from ../docs (repo root/docs), regardless of the
 # directory the server is launched from.
