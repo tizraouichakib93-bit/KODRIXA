@@ -615,6 +615,15 @@ class AuthenticationRouteIntegrationTests(unittest.TestCase):
         self.assertIn("Too many project read requests", data["error"])
         self.assertEqual(limiter.call_args.args[1:], ("workspace-read", 120, 60))
 
+    def test_authentication_read_routes_are_rate_limited_before_session_access(self):
+        for path in ("/api/auth/csrf", "/api/auth/me"):
+            with self.subTest(path=path):
+                with patch.object(server.Handler, "_rate_limited", autospec=True, return_value=True) as limiter:
+                    status, data, _ = self.request("GET", path)
+                self.assertEqual(status, 429)
+                self.assertIn("Too many account read requests", data["error"])
+                self.assertEqual(limiter.call_args.args[1:], ("auth-read", 60, 60))
+
     def test_registration_sets_secure_session_shape_and_ai_requires_csrf(self):
         status, csrf_data, headers = self.request("GET", "/api/auth/csrf")
         self.assertEqual(status, 200)
