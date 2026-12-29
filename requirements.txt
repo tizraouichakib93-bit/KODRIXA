@@ -1,3 +1,3 @@
 # KODRIXA production account security and shared rate limiting.
-cryptography>=43,<47
+cryptography>=50,<51
 redis>=5,<7
