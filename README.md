@@ -55,12 +55,12 @@ KODRIXA/
 ├── backend/
 │   ├── server.py          # Static file server + authenticated AI proxy
 │   └── auth.py            # SQLite users, scrypt password hashes and sessions
-├── requirements.txt       # Empty by design — no third-party dependencies
+├── requirements.txt       # Cryptography and Redis security dependencies
 ├── .gitignore
 └── README.md
 ```
 
-The frontend folder is named `docs/` because GitHub Pages can only serve from the repository root or a `docs/` folder — this keeps the live URL clean.
+The frontend folder is named `docs/` because GitHub Pages can serve it as a static site. The backend security dependencies are listed in `requirements.txt`.
 
 See [Architecture and Security](docs/ARCHITECTURE.md) for the component map, request flow, security boundaries, performance decisions and deployment limitations.
 
@@ -180,6 +180,7 @@ The Compose setup is intentionally single-backend-node because account and sessi
 - Production startup requires Redis. Per-IP, per-account, login, registration, MFA and password-reset limits use an atomic Redis sliding-window script. If Redis is unavailable, requests are rejected instead of falling back to per-process counters.
 - The application trusts `X-Forwarded-For` only from the explicitly configured Caddy proxy address. Caddy overwrites that header from the connection peer; client-supplied forwarding headers are not trusted.
 - Authenticator MFA uses RFC 6238 TOTP. The secret is encrypted at rest with a dedicated Fernet key. Enabling MFA returns ten one-time recovery codes; each is hashed in the database and consumed once. Login requires a fresh TOTP/recovery code when MFA is enabled.
+- SQLite account and workspace data is stored outside the public web root. The database file is restricted to mode `0600`, a restrictive process umask protects SQLite WAL/SHM sidecars, and group/world-writable database directories are rejected unless they use sticky-directory semantics. Static serving also rejects private file extensions, hidden paths, backend directories and symlink escapes.
 - Password reset links are random, stored only as SHA-256 token hashes, expire after 30 minutes, and can be used once. Requests return the same public response for known and unknown email addresses; SMTP delivery is queued with a bounded worker queue. A successful reset changes the password and revokes all active sessions.
 - The account page uses `Referrer-Policy: no-referrer` and `Cache-Control: no-store` so reset tokens in the URL are not sent as referrer data or retained in a shared cache. The page removes the token from the visible address bar after reading it.
 - Passwords continue to use per-user salted scrypt hashes. Session tokens are random, stored as SHA-256 hashes, expire after seven days, and are limited to ten active sessions per account.

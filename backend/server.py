@@ -33,9 +33,10 @@ import urllib.error
 import urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from auth import AuthError, AuthStore
-from security_features import RedisRateLimiter, provisioning_uri, send_password_reset_email
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from backend.auth import AuthError, AuthStore
+from backend.workspace import WorkspaceConflict, WorkspaceError, WorkspaceStore
+from backend.security_features import RedisRateLimiter, provisioning_uri, send_password_reset_email
 
 # Serve the frontend from ../docs (repo root/docs), regardless of the
 # directory the server is launched from.
@@ -48,6 +49,8 @@ AUTH_LOGIN_RATE_LIMIT = 5
 AUTH_LOGIN_RATE_WINDOW = 15 * 60
 AUTH_REGISTER_RATE_LIMIT = 3
 AUTH_REGISTER_RATE_WINDOW = 60 * 60
+MFA_ACCOUNT_RATE_LIMIT = 5
+MFA_ACCOUNT_RATE_WINDOW = 5 * 60
 AI_USER_RATE_LIMIT = 20
 AI_USER_RATE_WINDOW = 60
 MAX_RATE_BUCKETS = 5000
@@ -117,6 +120,7 @@ AUTH_DB = validate_auth_db_path(
     ROOT,
 )
 AUTH = AuthStore(AUTH_DB)
+WORKSPACE = WorkspaceStore(AUTH_DB)
 OPS = ("generate", "translate", "debug", "explain")
 
 LANGUAGE_GUIDANCE = {
@@ -397,7 +401,27 @@ def _reject_json_constant(value):
 
 
 def parse_request_json(raw_body):
-    """Parse strict UTF-8 JSON and bound pathological nesting failures."""
+    """Parse strict UTF-8 JSON and reject pathological nesting before decoding."""
+    depth = 0
+    in_string = False
+    escaped = False
+    for byte in raw_body:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif byte == 0x5C:  # backslash
+                escaped = True
+            elif byte == 0x22:  # double quote
+                in_string = False
+            continue
+        if byte == 0x22:  # double quote
+            in_string = True
+        elif byte in (0x5B, 0x7B):  # [ or {
+            depth += 1
+            if depth > 64:
+                raise ValueError("JSON body is nested too deeply.")
+        elif byte in (0x5D, 0x7D):  # ] or }
+            depth -= 1
     try:
         return json.loads(
             raw_body.decode("utf-8"),
@@ -550,12 +574,36 @@ class Handler(SimpleHTTPRequestHandler):
         value = self.headers.get(name)
         return [] if value is None else [value]
 
+    def _request_host_allowed(self):
+        """Validate Host on every request, not only state-changing API calls."""
+        hosts = self._header_values("Host")
+        if len(hosts) != 1 or not hosts[0]:
+            return False
+        try:
+            parsed = urlsplit("//" + hosts[0])
+            if (not parsed.hostname or parsed.username or parsed.password or
+                    parsed.path or parsed.query or parsed.fragment):
+                return False
+            # Accessing .port also rejects malformed port numbers.
+            _ = parsed.port
+            configured = os.environ.get("KODRIXA_ALLOWED_HOSTS")
+            if configured is not None:
+                allowed = parse_allowed_hosts(configured)
+            else:
+                allowed = {"localhost", "127.0.0.1", "::1"}
+                bind_host = os.environ.get("KODRIXA_HOST", "127.0.0.1").strip("[]").lower()
+                if bind_host not in ("0.0.0.0", "::", ""):
+                    allowed.update(parse_allowed_hosts(bind_host))
+            return parsed.hostname.rstrip(".").lower() in allowed
+        except (ValueError, RuntimeError):
+            return False
+
     def _same_origin(self):
         origins = self._header_values("Origin")
         hosts = self._header_values("Host")
         # Ambiguous duplicate security headers are rejected, not silently
         # interpreted differently by this server and an upstream proxy.
-        if len(origins) != 1 or len(hosts) != 1:
+        if len(origins) != 1 or len(hosts) != 1 or not self._request_host_allowed():
             return False
         origin = origins[0]
         host_header = hosts[0]
@@ -571,22 +619,11 @@ class Handler(SimpleHTTPRequestHandler):
                     parsed.query or parsed.fragment or not host_parts.hostname or
                     host_parts.username or host_parts.password):
                 return False
-            # Accessing .port also rejects malformed port numbers.
-            if parsed.port != host_parts.port:
+            if parsed.port != host_parts.port or parsed.netloc.lower() != host_header.lower():
                 return False
-            if parsed.netloc.lower() != host_header.lower():
-                return False
-            configured = os.environ.get("KODRIXA_ALLOWED_HOSTS")
-            if configured is not None:
-                allowed = parse_allowed_hosts(configured)
-            else:
-                allowed = {"localhost", "127.0.0.1", "::1"}
-                bind_host = os.environ.get("KODRIXA_HOST", "127.0.0.1").strip("[]").lower()
-                if bind_host not in ("0.0.0.0", "::", ""):
-                    allowed.update(parse_allowed_hosts(bind_host))
             if os.environ.get("KODRIXA_COOKIE_SECURE") == "1" and parsed.scheme != "https":
                 return False
-            return host_parts.hostname.rstrip(".").lower() in allowed
+            return True
         except (ValueError, RuntimeError):
             return False
 
@@ -775,7 +812,20 @@ class Handler(SimpleHTTPRequestHandler):
         return None
 
     def do_GET(self):
+        if not self._request_host_allowed():
+            self._send_json({"error": "Unrecognized host."}, 400)
+            return
         path = self.path.split("?", 1)[0]
+        is_workspace_read = (
+            path == "/api/workspace/projects"
+            or re.fullmatch(r"/api/workspace/projects/[1-9][0-9]{0,9}(?:/revisions(?:/[1-9][0-9]{0,9})?)?", path)
+        )
+        if is_workspace_read and self._rate_limited("workspace-read", 120, 60):
+            self._send_json({"error": "Too many project read requests. Please wait before trying again."}, 429)
+            return
+        if path in ("/api/auth/csrf", "/api/auth/me") and self._rate_limited("auth-read", 60, 60):
+            self._send_json({"error": "Too many account read requests. Please wait before trying again."}, 429)
+            return
         if path == "/api/health":
             self._send_json({
                 "configured": configured(),
@@ -794,6 +844,35 @@ class Handler(SimpleHTTPRequestHandler):
             else:
                 self._send_json({"user": session["user"], "csrf": session["csrf"]})
             return
+        if path == "/api/workspace/projects":
+            session = self._current_session()
+            if not session:
+                self._send_json({"error": "Sign in to access your projects."}, 401)
+            else:
+                self._send_json({"projects": WORKSPACE.list_projects(session["user"]["id"])})
+            return
+        revision_match = re.fullmatch(r"/api/workspace/projects/([1-9][0-9]{0,9})/revisions/([1-9][0-9]{0,9})", path)
+        if revision_match:
+            session = self._current_session()
+            if not session:
+                self._send_json({"error": "Sign in to access your projects."}, 401)
+            else:
+                revision = WORKSPACE.get_revision(
+                    session["user"]["id"], int(revision_match.group(1)), int(revision_match.group(2))
+                )
+                self._send_json({"revision": revision} if revision else {"error": "Revision not found."}, 200 if revision else 404)
+            return
+        project_match = re.fullmatch(r"/api/workspace/projects/([1-9][0-9]{0,9})(/revisions)?", path)
+        if project_match:
+            session = self._current_session()
+            if not session:
+                self._send_json({"error": "Sign in to access your projects."}, 401)
+            elif project_match.group(2):
+                self._send_json({"revisions": WORKSPACE.list_revisions(session["user"]["id"], int(project_match.group(1)))})
+            else:
+                project = WORKSPACE.get_project(session["user"]["id"], int(project_match.group(1)))
+                self._send_json({"project": project} if project else {"error": "Project not found."}, 200 if project else 404)
+            return
         if path.startswith("/api/"):
             self._send_json({"error": "Unknown API endpoint."}, 404)
             return
@@ -803,6 +882,9 @@ class Handler(SimpleHTTPRequestHandler):
         super().do_GET()
 
     def do_HEAD(self):
+        if not self._request_host_allowed():
+            self.send_error(400, "Unrecognized host")
+            return
         if self._blocked_static() or self.path.split("?", 1)[0].startswith("/api/"):
             self.send_error(403, "Not served")
             return
@@ -816,8 +898,10 @@ class Handler(SimpleHTTPRequestHandler):
             "/api/auth/mfa/disable", "/api/auth/password/reset/request",
             "/api/auth/password/reset/confirm",
         )
+        workspace_routes = ("/api/workspace/projects", "/api/workspace/save", "/api/workspace/delete")
+        is_workspace_route = path in workspace_routes
         is_ai_route = path.startswith("/api/") and path[len("/api/"):] in OPS
-        if path not in auth_routes and not is_ai_route:
+        if path not in auth_routes and not is_ai_route and not is_workspace_route:
             self._send_json({"error": "Unknown API endpoint."}, 404)
             return
         if not self._same_origin():
@@ -832,6 +916,8 @@ class Handler(SimpleHTTPRequestHandler):
             limited = self._rate_limited("password-reset-ip", 3, 60 * 60)
         elif path == "/api/auth/login/mfa":
             limited = self._rate_limited("auth-mfa", 5, 5 * 60)
+        elif path.startswith("/api/workspace/"):
+            limited = self._rate_limited("workspace", 120, 60)
         else:
             limited = self._rate_limited()
         if limited:
@@ -871,6 +957,33 @@ class Handler(SimpleHTTPRequestHandler):
         except (ValueError, UnicodeDecodeError):
             self.close_connection = True
             self._send_json({"error": "Invalid JSON body."}, 400)
+            return
+
+        if is_workspace_route:
+            session = self._current_session()
+            if not session or not self._csrf_ok(session["csrf"]):
+                self._send_json({"error": "Authentication or security token expired."}, 401)
+                return
+            user_id = session["user"]["id"]
+            try:
+                if path == "/api/workspace/projects":
+                    project = WORKSPACE.save_project(user_id, payload)
+                    self._send_json({"project": project}, 201 if project["version"] == 1 else 200)
+                elif path == "/api/workspace/save":
+                    project = WORKSPACE.save_project(user_id, payload)
+                    self._send_json({"project": project})
+                else:
+                    project_id = payload.get("id")
+                    if isinstance(project_id, bool) or not isinstance(project_id, int) or project_id <= 0:
+                        raise WorkspaceError("Invalid project identifier.")
+                    if not WORKSPACE.delete_project(user_id, project_id):
+                        self._send_json({"error": "Project not found."}, 404)
+                    else:
+                        self._send_json({"ok": True})
+            except WorkspaceConflict as exc:
+                self._send_json({"error": str(exc), "conflict": True}, 409)
+            except WorkspaceError as exc:
+                self._send_json({"error": str(exc)}, 400)
             return
 
         if path in auth_routes:
@@ -992,6 +1105,13 @@ class Handler(SimpleHTTPRequestHandler):
                 self._send_json({"error": "Authentication or security token expired."}, 401)
                 return
             user_id = session["user"]["id"]
+            if path in ("/api/auth/mfa/setup", "/api/auth/mfa/enable", "/api/auth/mfa/disable"):
+                if self._rate_limited(
+                    "auth-mfa-account", MFA_ACCOUNT_RATE_LIMIT, MFA_ACCOUNT_RATE_WINDOW,
+                    identity="user:" + str(user_id),
+                ):
+                    self._send_json({"error": "Too many MFA attempts. Please wait before trying again."}, 429)
+                    return
 
             if path == "/api/auth/mfa/setup":
                 user = AUTH.authenticate(session["user"]["email"], payload.get("password"))
@@ -1111,7 +1231,8 @@ def parse_trusted_proxy_cidrs(value):
 
 
 def validate_runtime_config(host=None):
-    """Fail closed when production security dependencies or edge settings are missing."""
+    """Fail closed when public listeners lack HTTPS, host validation, or shared limits."""
+    global SHARED_RATE_LIMITER
     host = host if host is not None else os.environ.get("KODRIXA_HOST", "127.0.0.1")
     try:
         is_loopback = ipaddress.ip_address(host.strip("[]")).is_loopback
@@ -1188,10 +1309,27 @@ def validate_runtime_config(host=None):
             raise RuntimeError("KODRIXA_SMTP_PORT must be a valid port.") from exc
         if not 1 <= smtp_port <= 65535:
             raise RuntimeError("KODRIXA_SMTP_PORT must be between 1 and 65535.")
-        global SHARED_RATE_LIMITER
-        SHARED_RATE_LIMITER = RedisRateLimiter(
-            os.environ["KODRIXA_REDIS_URL"], os.environ["KODRIXA_RATE_LIMIT_SECRET"]
-        )
+    if not is_loopback:
+        redis_url_value = os.environ.get("KODRIXA_REDIS_URL", "").strip()
+        rate_secret = os.environ.get("KODRIXA_RATE_LIMIT_SECRET", "")
+        if not redis_url_value:
+            raise RuntimeError("Public binding requires a shared Redis rate limiter.")
+        if len(rate_secret.encode("utf-8")) < 32:
+            raise RuntimeError("Public binding requires KODRIXA_RATE_LIMIT_SECRET with at least 32 bytes.")
+        redis_parts = urlsplit(redis_url_value)
+        if (redis_parts.scheme not in ("redis", "rediss") or not redis_parts.hostname or
+                not redis_parts.password or redis_parts.query or redis_parts.fragment):
+            raise RuntimeError("Public binding requires an authenticated Redis URL without query or fragment options.")
+        if redis_parts.scheme == "redis":
+            redis_host = redis_parts.hostname.lower()
+            try:
+                redis_is_private = ipaddress.ip_address(redis_host).is_private or ipaddress.ip_address(redis_host).is_loopback
+            except ValueError:
+                redis_is_private = redis_host in ("redis", "localhost")
+            if not redis_is_private:
+                raise RuntimeError("Public binding requires TLS (rediss) for non-private Redis hosts.")
+        # Public deployments must not fall back to per-process in-memory limits.
+        SHARED_RATE_LIMITER = RedisRateLimiter(redis_url_value, rate_secret)
     return True
 
 

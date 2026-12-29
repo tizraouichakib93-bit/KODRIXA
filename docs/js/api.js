@@ -117,8 +117,32 @@ window.KX = window.KX || {};
     });
     return readJson(res);
   }
+  async function workspaceRequest(path, options) {
+    await getSession();
+    if (!currentUser || !csrfToken) throw new Error('Sign in to save and sync your projects.');
+    const config = Object.assign({ credentials: 'same-origin', headers: { Accept: 'application/json' } }, options || {});
+    config.headers = Object.assign({}, config.headers || {});
+    if (config.method && config.method !== 'GET') {
+      await ensureCsrf();
+      config.headers['Content-Type'] = 'application/json';
+      config.headers['X-CSRF-Token'] = csrfToken;
+    }
+    const res = await fetch('api/workspace/' + path, config);
+    return readJson(res);
+  }
+  const workspace = {
+    list: async () => (await workspaceRequest('projects')).projects || [],
+    get: async (id) => (await workspaceRequest('projects/' + encodeURIComponent(id))).project,
+    revisions: async (id) => (await workspaceRequest('projects/' + encodeURIComponent(id) + '/revisions')).revisions || [],
+    revision: async (id, version) => (await workspaceRequest('projects/' + encodeURIComponent(id) + '/revisions/' + encodeURIComponent(version))).revision,
+    save: async (project) => {
+      const path = project.id ? 'save' : 'projects';
+      return (await workspaceRequest(path, { method: 'POST', body: JSON.stringify(project) })).project;
+    },
+    remove: async (id) => workspaceRequest('delete', { method: 'POST', body: JSON.stringify({ id }) })
+  };
   K.api = {
-    detect, isLive: () => mode === 'live', call, onMode, auth, accountAction, getSession,
+    detect, isLive: () => mode === 'live', call, onMode, auth, accountAction, getSession, workspace,
     get user() { return currentUser; },
     get mode() { return mode; }
   };

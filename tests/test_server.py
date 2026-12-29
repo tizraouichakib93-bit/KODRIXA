@@ -148,28 +148,48 @@ class PayloadValidationTests(unittest.TestCase):
         private_path = pathlib.Path(tempfile.gettempdir()) / "kodrixa-private.sqlite3"
         self.assertEqual(server.validate_auth_db_path(str(private_path)), str(private_path))
 
-    def test_public_bind_requires_https_cookie_and_explicit_hosts(self):
-        previous_secure = os.environ.get("KODRIXA_COOKIE_SECURE")
-        previous_hosts = os.environ.get("KODRIXA_ALLOWED_HOSTS")
+    def test_public_bind_requires_https_hosts_and_shared_rate_limiting(self):
+        names = (
+            "KODRIXA_COOKIE_SECURE", "KODRIXA_ALLOWED_HOSTS",
+            "KODRIXA_REDIS_URL", "KODRIXA_RATE_LIMIT_SECRET", "KODRIXA_ENV",
+        )
+        previous = {name: os.environ.get(name) for name in names}
+        previous_limiter = server.SHARED_RATE_LIMITER
         try:
+            os.environ["KODRIXA_ENV"] = "development"
             os.environ.pop("KODRIXA_COOKIE_SECURE", None)
             os.environ.pop("KODRIXA_ALLOWED_HOSTS", None)
+            os.environ.pop("KODRIXA_REDIS_URL", None)
+            os.environ.pop("KODRIXA_RATE_LIMIT_SECRET", None)
             with self.assertRaisesRegex(RuntimeError, "COOKIE_SECURE"):
                 server.validate_runtime_config("0.0.0.0")
             os.environ["KODRIXA_COOKIE_SECURE"] = "1"
             with self.assertRaisesRegex(RuntimeError, "ALLOWED_HOSTS"):
                 server.validate_runtime_config("0.0.0.0")
             os.environ["KODRIXA_ALLOWED_HOSTS"] = "app.example.com"
-            self.assertTrue(server.validate_runtime_config("0.0.0.0"))
+            with self.assertRaisesRegex(RuntimeError, "shared Redis"):
+                server.validate_runtime_config("0.0.0.0")
+            os.environ["KODRIXA_RATE_LIMIT_SECRET"] = "r" * 32
+            os.environ["KODRIXA_REDIS_URL"] = "redis://redis:6379/0"
+            with self.assertRaisesRegex(RuntimeError, "authenticated Redis"):
+                server.validate_runtime_config("0.0.0.0")
+            os.environ["KODRIXA_REDIS_URL"] = "redis://:secret@redis:6379/0"
+            with patch.object(server, "RedisRateLimiter", return_value=object()) as limiter:
+                self.assertTrue(server.validate_runtime_config("0.0.0.0"))
+                limiter.assert_called_once_with("redis://:secret@redis:6379/0", "r" * 32)
+            os.environ["KODRIXA_REDIS_URL"] = "redis://:secret@cache.example.com:6379/0"
+            with self.assertRaisesRegex(RuntimeError, "TLS"):
+                server.validate_runtime_config("0.0.0.0")
+            os.environ["KODRIXA_REDIS_URL"] = "rediss://:secret@cache.example.com:6379/0?ssl_cert_reqs=none"
+            with self.assertRaisesRegex(RuntimeError, "query or fragment"):
+                server.validate_runtime_config("0.0.0.0")
         finally:
-            if previous_secure is None:
-                os.environ.pop("KODRIXA_COOKIE_SECURE", None)
-            else:
-                os.environ["KODRIXA_COOKIE_SECURE"] = previous_secure
-            if previous_hosts is None:
-                os.environ.pop("KODRIXA_ALLOWED_HOSTS", None)
-            else:
-                os.environ["KODRIXA_ALLOWED_HOSTS"] = previous_hosts
+            server.SHARED_RATE_LIMITER = previous_limiter
+            for name, value in previous.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
 
     def test_static_blocklist_covers_encoded_dotfiles_and_database_files(self):
         handler = object.__new__(server.Handler)
@@ -459,15 +479,20 @@ class AuthenticationRouteIntegrationTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.previous_auth = server.AUTH
+        self.previous_workspace = server.WORKSPACE
         self.previous_hosts = os.environ.get("KODRIXA_ALLOWED_HOSTS")
         self.previous_key = os.environ.get("KODRIXA_API_KEY")
         self.previous_cookie_secure = os.environ.get("KODRIXA_COOKIE_SECURE")
+        self.previous_mfa_key = os.environ.get("KODRIXA_MFA_ENCRYPTION_KEY")
         os.environ["KODRIXA_ALLOWED_HOSTS"] = "127.0.0.1,localhost"
         os.environ["KODRIXA_API_KEY"] = ""
         os.environ.pop("KODRIXA_COOKIE_SECURE", None)
         with server.RATE_LOCK:
             server.RATE_BUCKETS.clear()
-        server.AUTH = AuthStore(str(pathlib.Path(self.temp.name) / "routes.sqlite3"))
+        route_db = str(pathlib.Path(self.temp.name) / "routes.sqlite3")
+        server.AUTH = AuthStore(route_db)
+        from backend.workspace import WorkspaceStore
+        server.WORKSPACE = WorkspaceStore(route_db)
         self.httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
         self.port = self.httpd.server_address[1]
         self.origin = "http://127.0.0.1:%d" % self.port
@@ -479,6 +504,7 @@ class AuthenticationRouteIntegrationTests(unittest.TestCase):
         self.httpd.server_close()
         self.thread.join(timeout=3)
         server.AUTH = self.previous_auth
+        server.WORKSPACE = self.previous_workspace
         if self.previous_hosts is None:
             os.environ.pop("KODRIXA_ALLOWED_HOSTS", None)
         else:
@@ -491,6 +517,10 @@ class AuthenticationRouteIntegrationTests(unittest.TestCase):
             os.environ.pop("KODRIXA_COOKIE_SECURE", None)
         else:
             os.environ["KODRIXA_COOKIE_SECURE"] = self.previous_cookie_secure
+        if self.previous_mfa_key is None:
+            os.environ.pop("KODRIXA_MFA_ENCRYPTION_KEY", None)
+        else:
+            os.environ["KODRIXA_MFA_ENCRYPTION_KEY"] = self.previous_mfa_key
         self.temp.cleanup()
 
     def request(self, method, path, payload=None, headers=None):
@@ -523,6 +553,92 @@ class AuthenticationRouteIntegrationTests(unittest.TestCase):
                 key, cookie_value = pair.split("=", 1)
                 cookies[key] = cookie_value
         return cookies
+
+    def register_session(self, email):
+        status, csrf_data, headers = self.request("GET", "/api/auth/csrf")
+        self.assertEqual(status, 200)
+        csrf_cookie = self.cookie_map(headers)["kx_csrf"]
+        status, data, headers = self.request(
+            "POST", "/api/auth/register",
+            {"email": email, "password": "StrongPassword123"},
+            {"Origin": self.origin, "Cookie": "kx_csrf=" + csrf_cookie,
+             "X-CSRF-Token": csrf_data["csrf"]},
+        )
+        self.assertEqual(status, 200)
+        cookies = self.cookie_map(headers)
+        return cookies["kx_session"], cookies["kx_csrf"], data["csrf"]
+
+    def test_workspace_projects_are_authenticated_private_and_versioned(self):
+        alice_session, alice_cookie, alice_csrf = self.register_session(
+            "workspace-alice-" + uuid.uuid4().hex + "@example.com"
+        )
+        headers = {
+            "Origin": self.origin,
+            "Cookie": "kx_session=" + alice_session + "; kx_csrf=" + alice_cookie,
+            "X-CSRF-Token": alice_csrf,
+        }
+        payload = {"title": "My code", "description": "A test project",
+                   "language": "python", "code": "print('hello')"}
+        status, data, _ = self.request("POST", "/api/workspace/projects", payload, headers)
+        self.assertEqual(status, 201)
+        project = data["project"]
+        self.assertEqual(project["version"], 1)
+        status, revision_data, _ = self.request(
+            "GET", "/api/workspace/projects/" + str(project["id"]) + "/revisions/1", headers=headers
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(revision_data["revision"]["code"], "print('hello')")
+
+        status, data, _ = self.request("GET", "/api/workspace/projects", headers=headers)
+        self.assertEqual(status, 200)
+        self.assertEqual([item["id"] for item in data["projects"]], [project["id"]])
+
+        stale = dict(payload, id=project["id"], version=1, code="stale")
+        status, data, _ = self.request("POST", "/api/workspace/save", stale, headers)
+        self.assertEqual(status, 200)
+        status, conflict, _ = self.request("POST", "/api/workspace/save", stale, headers)
+        self.assertEqual(status, 409)
+        self.assertTrue(conflict["conflict"])
+
+        bob_session, bob_cookie, bob_csrf = self.register_session(
+            "workspace-bob-" + uuid.uuid4().hex + "@example.com"
+        )
+        bob_headers = {
+            "Cookie": "kx_session=" + bob_session + "; kx_csrf=" + bob_cookie,
+            "X-CSRF-Token": bob_csrf,
+        }
+        status, data, _ = self.request("GET", "/api/workspace/projects", headers=bob_headers)
+        self.assertEqual(status, 200)
+        self.assertEqual(data["projects"], [])
+        status, data, _ = self.request(
+            "GET", "/api/workspace/projects/" + str(project["id"]), headers=bob_headers
+        )
+        self.assertEqual(status, 404)
+        status, data, _ = self.request(
+            "GET", "/api/workspace/projects/" + str(project["id"]) + "/revisions/1", headers=bob_headers
+        )
+        self.assertEqual(status, 404)
+
+    def test_get_requests_reject_unlisted_host_headers(self):
+        status, data, _ = self.request("GET", "/api/health", headers={"Host": "attacker.example"})
+        self.assertEqual(status, 400)
+        self.assertEqual(data["error"], "Unrecognized host.")
+
+    def test_workspace_read_routes_are_rate_limited_before_database_access(self):
+        with patch.object(server.Handler, "_rate_limited", autospec=True, return_value=True) as limiter:
+            status, data, _ = self.request("GET", "/api/workspace/projects")
+        self.assertEqual(status, 429)
+        self.assertIn("Too many project read requests", data["error"])
+        self.assertEqual(limiter.call_args.args[1:], ("workspace-read", 120, 60))
+
+    def test_authentication_read_routes_are_rate_limited_before_session_access(self):
+        for path in ("/api/auth/csrf", "/api/auth/me"):
+            with self.subTest(path=path):
+                with patch.object(server.Handler, "_rate_limited", autospec=True, return_value=True) as limiter:
+                    status, data, _ = self.request("GET", path)
+                self.assertEqual(status, 429)
+                self.assertIn("Too many account read requests", data["error"])
+                self.assertEqual(limiter.call_args.args[1:], ("auth-read", 60, 60))
 
     def test_registration_sets_secure_session_shape_and_ai_requires_csrf(self):
         status, csrf_data, headers = self.request("GET", "/api/auth/csrf")
@@ -647,6 +763,35 @@ class AuthenticationRouteIntegrationTests(unittest.TestCase):
         connection.close()
         self.assertEqual(response.status, 400)
         self.assertIn("Content-Length", data["error"])
+
+    def test_mfa_setup_and_verification_attempts_are_rate_limited_per_account(self):
+        from cryptography.fernet import Fernet
+
+        os.environ["KODRIXA_MFA_ENCRYPTION_KEY"] = Fernet.generate_key().decode("ascii")
+        session, csrf_cookie, csrf_token = self.register_session(
+            "mfa-limit-" + uuid.uuid4().hex + "@example.com"
+        )
+        headers = {
+            "Origin": self.origin,
+            "Cookie": "kx_session=" + session + "; kx_csrf=" + csrf_cookie,
+            "X-CSRF-Token": csrf_token,
+        }
+        status, _, _ = self.request(
+            "POST", "/api/auth/mfa/setup",
+            {"password": "StrongPassword123"}, headers,
+        )
+        self.assertEqual(status, 200)
+
+        for _ in range(server.MFA_ACCOUNT_RATE_LIMIT - 1):
+            status, _, _ = self.request(
+                "POST", "/api/auth/mfa/enable", {"code": "999999"}, headers,
+            )
+            self.assertEqual(status, 400)
+        status, data, _ = self.request(
+            "POST", "/api/auth/mfa/enable", {"code": "999999"}, headers,
+        )
+        self.assertEqual(status, 429)
+        self.assertIn("MFA attempts", data["error"])
 
     def test_login_attempts_are_rate_limited_separately(self):
         status, csrf_data, headers = self.request("GET", "/api/auth/csrf")

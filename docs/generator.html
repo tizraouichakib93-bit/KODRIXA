@@ -48,6 +48,19 @@
     </section>
 
     <div class="container">
+      <section class="pane" aria-label="Saved projects" style="margin-bottom:18px">
+        <div class="pane-body" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+          <label for="genProjectSelect" class="field-label" style="margin:0">MY PROJECTS</label>
+          <select id="genProjectSelect" class="select" style="min-width:220px;flex:1">
+            <option value="">New project</option>
+          </select>
+          <button type="button" class="button button-ghost button-small" id="genNewProject">New project</button>
+          <label for="genRevisionSelect" class="field-label" style="margin:0">VERSIONS</label>
+          <select id="genRevisionSelect" class="select" style="min-width:150px" disabled><option value="">No versions</option></select>
+          <button type="button" class="button button-ghost button-small" id="genRestoreRevision" disabled>Restore version</button>
+          <span id="genSaveStatus" class="hint" role="status" aria-live="polite">Sign in to sync projects across devices.</span>
+        </div>
+      </section>
       <div class="workbench">
         <section class="pane" aria-label="Generation input">
           <div class="pane-head">
