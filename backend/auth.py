@@ -49,6 +49,12 @@ class AuthStore:
             parent_stat = os.stat(parent)
             if parent_stat.st_mode & 0o022 and not parent_stat.st_mode & 0o1000:
                 raise RuntimeError("KODRIXA database directory must not be group/world writable unless it is sticky.")
+            # Correct permissions on an existing database and sidecars before
+            # SQLite opens them, not only after schema initialization.
+            for suffix in ("", "-wal", "-shm"):
+                candidate = self.path + suffix
+                if os.path.exists(candidate):
+                    os.chmod(candidate, 0o600)
         with self._db() as db:
             db.execute("PRAGMA journal_mode = WAL")
             db.executescript("""
