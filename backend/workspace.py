@@ -98,11 +98,15 @@ class WorkspaceStore:
     def list_projects(self, user_id):
         with self._db() as db:
             rows = db.execute(
-                "SELECT id,title,description,language,code,version,created_at,updated_at "
+                "SELECT id,title,language,version,created_at,updated_at "
                 "FROM projects WHERE user_id=? ORDER BY updated_at DESC,id DESC LIMIT ?",
                 (user_id, MAX_PROJECTS),
             ).fetchall()
-        return [self._project(row) for row in rows]
+        return [{
+            "id": row["id"], "title": row["title"], "language": row["language"],
+            "version": row["version"], "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        } for row in rows]
 
     def get_project(self, user_id, project_id):
         with self._db() as db:
