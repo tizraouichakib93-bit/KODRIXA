@@ -45,9 +45,14 @@ class AuthStore:
             os.umask(0o077)
         os.makedirs(parent, mode=0o700, exist_ok=True)
         if os.name == "posix":
-            os.chmod(parent, 0o700)
-            if os.stat(parent).st_mode & 0o077:
-                raise RuntimeError("KODRIXA database directory permissions are not private (expected mode 0700).")
+            parent_stat = os.stat(parent)
+            if parent_stat.st_uid == os.geteuid():
+                os.chmod(parent, 0o700)
+                parent_stat = os.stat(parent)
+                if parent_stat.st_mode & 0o077:
+                    raise RuntimeError("KODRIXA database directory permissions are not private (expected mode 0700).")
+            elif not parent_stat.st_mode & 0o1000:
+                raise RuntimeError("KODRIXA database directory must be private or a sticky shared directory.")
         with self._db() as db:
             db.execute("PRAGMA journal_mode = WAL")
             db.executescript("""
