@@ -154,6 +154,7 @@ class PayloadValidationTests(unittest.TestCase):
             "KODRIXA_REDIS_URL", "KODRIXA_RATE_LIMIT_SECRET", "KODRIXA_ENV",
         )
         previous = {name: os.environ.get(name) for name in names}
+        previous_limiter = server.SHARED_RATE_LIMITER
         try:
             os.environ["KODRIXA_ENV"] = "development"
             os.environ.pop("KODRIXA_COOKIE_SECURE", None)
@@ -183,6 +184,7 @@ class PayloadValidationTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "query or fragment"):
                 server.validate_runtime_config("0.0.0.0")
         finally:
+            server.SHARED_RATE_LIMITER = previous_limiter
             for name, value in previous.items():
                 if value is None:
                     os.environ.pop(name, None)
