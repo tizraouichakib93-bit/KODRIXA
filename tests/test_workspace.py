@@ -32,6 +32,9 @@ class WorkspaceStoreTests(unittest.TestCase):
         self.assertEqual(updated["version"], 2)
         self.assertEqual(self.store.get_project(self.alice["id"], project["id"])["code"], "print('hello')")
         self.assertEqual([r["version"] for r in self.store.list_revisions(self.alice["id"], project["id"])], [2, 1])
+        summary = self.store.list_projects(self.alice["id"])[0]
+        self.assertNotIn("code", summary)
+        self.assertEqual(summary["version"], 2)
         self.assertEqual(self.store.get_revision(self.alice["id"], project["id"], 1)["code"], "print('hi')")
         self.assertIsNone(self.store.get_revision(self.bob["id"], project["id"], 1))
 
