@@ -26,7 +26,7 @@
 
   function setSaveStatus(message) { if (saveStatus) saveStatus.textContent = message; }
   function projectTitle() {
-    const first = (desc.value.trim().split(/[\\n.!?]/)[0] || 'Untitled project').trim();
+    const first = (desc.value.trim().split(/[\\r\\n.!?]/)[0] || 'Untitled project').trim();
     return first.slice(0, 120) || 'Untitled project';
   }
   function renderProjects(projects) {
