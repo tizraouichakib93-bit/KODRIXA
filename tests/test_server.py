@@ -148,28 +148,37 @@ class PayloadValidationTests(unittest.TestCase):
         private_path = pathlib.Path(tempfile.gettempdir()) / "kodrixa-private.sqlite3"
         self.assertEqual(server.validate_auth_db_path(str(private_path)), str(private_path))
 
-    def test_public_bind_requires_https_cookie_and_explicit_hosts(self):
-        previous_secure = os.environ.get("KODRIXA_COOKIE_SECURE")
-        previous_hosts = os.environ.get("KODRIXA_ALLOWED_HOSTS")
+    def test_public_bind_requires_https_hosts_and_shared_rate_limiting(self):
+        names = (
+            "KODRIXA_COOKIE_SECURE", "KODRIXA_ALLOWED_HOSTS",
+            "KODRIXA_REDIS_URL", "KODRIXA_RATE_LIMIT_SECRET", "KODRIXA_ENV",
+        )
+        previous = {name: os.environ.get(name) for name in names}
         try:
+            os.environ["KODRIXA_ENV"] = "development"
             os.environ.pop("KODRIXA_COOKIE_SECURE", None)
             os.environ.pop("KODRIXA_ALLOWED_HOSTS", None)
+            os.environ.pop("KODRIXA_REDIS_URL", None)
+            os.environ.pop("KODRIXA_RATE_LIMIT_SECRET", None)
             with self.assertRaisesRegex(RuntimeError, "COOKIE_SECURE"):
                 server.validate_runtime_config("0.0.0.0")
             os.environ["KODRIXA_COOKIE_SECURE"] = "1"
             with self.assertRaisesRegex(RuntimeError, "ALLOWED_HOSTS"):
                 server.validate_runtime_config("0.0.0.0")
             os.environ["KODRIXA_ALLOWED_HOSTS"] = "app.example.com"
-            self.assertTrue(server.validate_runtime_config("0.0.0.0"))
+            with self.assertRaisesRegex(RuntimeError, "shared Redis"):
+                server.validate_runtime_config("0.0.0.0")
+            os.environ["KODRIXA_REDIS_URL"] = "redis://redis:6379/0"
+            os.environ["KODRIXA_RATE_LIMIT_SECRET"] = "r" * 32
+            with patch.object(server, "RedisRateLimiter", return_value=object()) as limiter:
+                self.assertTrue(server.validate_runtime_config("0.0.0.0"))
+                limiter.assert_called_once_with("redis://redis:6379/0", "r" * 32)
         finally:
-            if previous_secure is None:
-                os.environ.pop("KODRIXA_COOKIE_SECURE", None)
-            else:
-                os.environ["KODRIXA_COOKIE_SECURE"] = previous_secure
-            if previous_hosts is None:
-                os.environ.pop("KODRIXA_ALLOWED_HOSTS", None)
-            else:
-                os.environ["KODRIXA_ALLOWED_HOSTS"] = previous_hosts
+            for name, value in previous.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
 
     def test_static_blocklist_covers_encoded_dotfiles_and_database_files(self):
         handler = object.__new__(server.Handler)
