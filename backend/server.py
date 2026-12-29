@@ -49,6 +49,8 @@ AUTH_LOGIN_RATE_LIMIT = 5
 AUTH_LOGIN_RATE_WINDOW = 15 * 60
 AUTH_REGISTER_RATE_LIMIT = 3
 AUTH_REGISTER_RATE_WINDOW = 60 * 60
+MFA_ACCOUNT_RATE_LIMIT = 5
+MFA_ACCOUNT_RATE_WINDOW = 5 * 60
 AI_USER_RATE_LIMIT = 20
 AI_USER_RATE_WINDOW = 60
 MAX_RATE_BUCKETS = 5000
@@ -1074,6 +1076,13 @@ class Handler(SimpleHTTPRequestHandler):
                 self._send_json({"error": "Authentication or security token expired."}, 401)
                 return
             user_id = session["user"]["id"]
+            if path in ("/api/auth/mfa/setup", "/api/auth/mfa/enable", "/api/auth/mfa/disable"):
+                if self._rate_limited(
+                    "auth-mfa-account", MFA_ACCOUNT_RATE_LIMIT, MFA_ACCOUNT_RATE_WINDOW,
+                    identity="user:" + str(user_id),
+                ):
+                    self._send_json({"error": "Too many MFA attempts. Please wait before trying again."}, 429)
+                    return
 
             if path == "/api/auth/mfa/setup":
                 user = AUTH.authenticate(session["user"]["email"], payload.get("password"))
