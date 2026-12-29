@@ -874,6 +874,8 @@ class Handler(SimpleHTTPRequestHandler):
             limited = self._rate_limited("password-reset-ip", 3, 60 * 60)
         elif path == "/api/auth/login/mfa":
             limited = self._rate_limited("auth-mfa", 5, 5 * 60)
+        elif path.startswith("/api/workspace/"):
+            limited = self._rate_limited("workspace", 120, 60)
         else:
             limited = self._rate_limited()
         if limited:
