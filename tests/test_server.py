@@ -619,6 +619,11 @@ class AuthenticationRouteIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(status, 404)
 
+    def test_get_requests_reject_unlisted_host_headers(self):
+        status, data, _ = self.request("GET", "/api/health", headers={"Host": "attacker.example"})
+        self.assertEqual(status, 400)
+        self.assertEqual(data["error"], "Unrecognized host.")
+
     def test_workspace_read_routes_are_rate_limited_before_database_access(self):
         with patch.object(server.Handler, "_rate_limited", autospec=True, return_value=True) as limiter:
             status, data, _ = self.request("GET", "/api/workspace/projects")
