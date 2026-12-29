@@ -14,6 +14,8 @@
   const desc = $('#genDesc');
   const projectSelect = $('#genProjectSelect');
   const saveStatus = $('#genSaveStatus');
+  const revisionSelect = $('#genRevisionSelect');
+  const restoreRevisionButton = $('#genRestoreRevision');
   let currentProject = null;
   let saveTimer = null;
   let saving = false;
@@ -34,6 +36,27 @@
       '<option value="' + escapeHtml(String(p.id)) + '">' + escapeHtml(p.title) + '</option>'
     ).join('');
     projectSelect.value = selected;
+  }
+  async function refreshRevisions() {
+    if (!currentProject || !revisionSelect) {
+      revisionSelect.innerHTML = '<option value="">No versions</option>';
+      revisionSelect.disabled = true;
+      restoreRevisionButton.disabled = true;
+      return;
+    }
+    try {
+      const revisions = await K.api.workspace.revisions(currentProject.id);
+      revisionSelect.innerHTML = revisions.map((revision) =>
+        '<option value="' + revision.version + '">v' + revision.version + ' · ' +
+        escapeHtml(new Date(revision.created_at * 1000).toLocaleString()) + '</option>'
+      ).join('') || '<option value="">No versions</option>';
+      revisionSelect.disabled = revisions.length === 0;
+      restoreRevisionButton.disabled = revisions.length === 0;
+    } catch (error) {
+      revisionSelect.innerHTML = '<option value="">Versions unavailable</option>';
+      revisionSelect.disabled = true;
+      restoreRevisionButton.disabled = true;
+    }
   }
   async function refreshProjects() {
     const user = await K.api.getSession();
@@ -63,6 +86,7 @@
       });
       currentProject = saved;
       renderProjects(await K.api.workspace.list());
+      await refreshRevisions();
       setSaveStatus('Saved · version ' + saved.version);
     } catch (error) {
       setSaveStatus(error.message || 'Save failed.');
@@ -88,6 +112,7 @@
       if (editor) { editor.setValue(''); editor.setFilename('generated.' + K.languages.get(langDd.getValue()).ext); }
       loadingProject = false;
       setSaveStatus('New project · it will save as you edit.');
+      await refreshRevisions();
       return;
     }
     try {
@@ -109,12 +134,46 @@
       notesEl.textContent = 'Opened saved project · version ' + project.version;
       loadingProject = false;
       setSaveStatus('Project loaded from your account.');
+      await refreshRevisions();
     } catch (error) {
       loadingProject = false;
       setSaveStatus(error.message || 'Could not open project.');
     }
   }
   if (projectSelect) projectSelect.addEventListener('change', () => openProject(projectSelect.value));
+  if (revisionSelect) revisionSelect.addEventListener('change', () => {
+    restoreRevisionButton.disabled = !revisionSelect.value;
+  });
+  if (restoreRevisionButton) restoreRevisionButton.addEventListener('click', async () => {
+    if (!currentProject || !revisionSelect.value || !editor) return;
+    const selectedVersion = Number(revisionSelect.value);
+    if (!Number.isSafeInteger(selectedVersion) || selectedVersion < 1) return;
+    clearTimeout(saveTimer);
+    loadingProject = true;
+    restoreRevisionButton.disabled = true;
+    setSaveStatus('Restoring version…');
+    try {
+      const revision = await K.api.workspace.revision(currentProject.id, selectedVersion);
+      const saved = await K.api.workspace.save({
+        id: currentProject.id, version: currentProject.version,
+        title: revision.title, description: revision.description,
+        language: revision.language, code: revision.code
+      });
+      currentProject = saved;
+      desc.value = revision.description || '';
+      langDd.setValue(revision.language);
+      editor.setLanguage(revision.language);
+      editor.setFilename(revision.title + '.' + K.languages.get(revision.language).ext);
+      editor.setValue(revision.code);
+      renderProjects(await K.api.workspace.list());
+      setSaveStatus('Restored as new version ' + saved.version);
+    } catch (error) {
+      setSaveStatus(error.message || 'Could not restore this version.');
+    } finally {
+      loadingProject = false;
+      await refreshRevisions();
+    }
+  });
   $('#genNewProject').addEventListener('click', () => {
     currentProject = null;
     projectSelect.value = '';
