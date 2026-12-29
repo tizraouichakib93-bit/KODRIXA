@@ -134,6 +134,7 @@ window.KX = window.KX || {};
     list: async () => (await workspaceRequest('projects')).projects || [],
     get: async (id) => (await workspaceRequest('projects/' + encodeURIComponent(id))).project,
     revisions: async (id) => (await workspaceRequest('projects/' + encodeURIComponent(id) + '/revisions')).revisions || [],
+    revision: async (id, version) => (await workspaceRequest('projects/' + encodeURIComponent(id) + '/revisions/' + encodeURIComponent(version))).revision,
     save: async (project) => {
       const path = project.id ? 'save' : 'projects';
       return (await workspaceRequest(path, { method: 'POST', body: JSON.stringify(project) })).project;
