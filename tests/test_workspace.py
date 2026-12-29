@@ -1,5 +1,6 @@
 import os
 import pathlib
+import sqlite3
 import tempfile
 import unittest
 
@@ -67,6 +68,17 @@ class WorkspaceStoreTests(unittest.TestCase):
         AuthStore(path)
         self.assertEqual(parent.stat().st_mode & 0o777, 0o755)
         self.assertEqual(pathlib.Path(path).stat().st_mode & 0o777, 0o600)
+        db = sqlite3.connect(path)
+        try:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("CREATE TABLE sidecar_check (value TEXT)")
+            db.execute("INSERT INTO sidecar_check VALUES ('private')")
+            for suffix in ("-wal", "-shm"):
+                sidecar = pathlib.Path(path + suffix)
+                if sidecar.exists():
+                    self.assertEqual(sidecar.stat().st_mode & 0o777, 0o600)
+        finally:
+            db.close()
 
     @unittest.skipUnless(os.name == "posix", "POSIX file permissions are required")
     def test_auth_rejects_non_sticky_group_writable_database_directory(self):
