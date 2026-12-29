@@ -26,7 +26,7 @@ The current backend uses SQLite for accounts, sessions, projects, and project re
 The backend refuses to bind to a public interface unless HTTPS-only cookies, an explicit host allowlist, and an authenticated shared Redis rate limiter with a 32-byte secret are configured. Non-private Redis hosts must use TLS (`rediss://`). Public deployments never fall back to per-process in-memory rate limits. Production mode additionally validates the Redis credentials, MFA encryption key, trusted proxy, public URL, and SMTP configuration.
 
 The compose stack is a single-host deployment design. Do not run multiple independent app containers against the same SQLite file.
-The backend restricts the database directory to POSIX mode `0700`, the SQLite database file to `0600`, and applies a restrictive process umask before SQLite opens the database so WAL/SHM sidecars are not created with permissive defaults. Keep the volume private and do not mount it into the reverse proxy or static web container.
+The backend restricts the SQLite database file to POSIX mode `0600` and applies a restrictive process umask before SQLite opens it so WAL/SHM sidecars are not created with permissive defaults. Group/world-writable database directories are rejected unless they use sticky-directory semantics; existing source-code and home directories are not chmodded. Keep the volume private and do not mount it into the reverse proxy or static web container.
 
 ## Wasmer Edge: not ready for the current SQLite backend
 
