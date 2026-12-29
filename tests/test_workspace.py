@@ -32,6 +32,8 @@ class WorkspaceStoreTests(unittest.TestCase):
         self.assertEqual(updated["version"], 2)
         self.assertEqual(self.store.get_project(self.alice["id"], project["id"])["code"], "print('hello')")
         self.assertEqual([r["version"] for r in self.store.list_revisions(self.alice["id"], project["id"])], [2, 1])
+        self.assertEqual(self.store.get_revision(self.alice["id"], project["id"], 1)["code"], "print('hi')")
+        self.assertIsNone(self.store.get_revision(self.bob["id"], project["id"], 1))
 
     def test_users_cannot_read_update_or_delete_another_users_project(self):
         project = self.store.save_project(self.alice["id"], self.payload())
