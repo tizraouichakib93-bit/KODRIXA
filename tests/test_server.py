@@ -558,6 +558,11 @@ class AuthenticationRouteIntegrationTests(unittest.TestCase):
         self.assertEqual(status, 201)
         project = data["project"]
         self.assertEqual(project["version"], 1)
+        status, revision_data, _ = self.request(
+            "GET", "/api/workspace/projects/" + str(project["id"]) + "/revisions/1", headers=headers
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(revision_data["revision"]["code"], "print('hello')")
 
         status, data, _ = self.request("GET", "/api/workspace/projects", headers=headers)
         self.assertEqual(status, 200)
@@ -582,6 +587,10 @@ class AuthenticationRouteIntegrationTests(unittest.TestCase):
         self.assertEqual(data["projects"], [])
         status, data, _ = self.request(
             "GET", "/api/workspace/projects/" + str(project["id"]), headers=bob_headers
+        )
+        self.assertEqual(status, 404)
+        status, data, _ = self.request(
+            "GET", "/api/workspace/projects/" + str(project["id"]) + "/revisions/1", headers=bob_headers
         )
         self.assertEqual(status, 404)
 
