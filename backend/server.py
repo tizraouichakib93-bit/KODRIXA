@@ -807,6 +807,9 @@ class Handler(SimpleHTTPRequestHandler):
         if is_workspace_read and self._rate_limited("workspace-read", 120, 60):
             self._send_json({"error": "Too many project read requests. Please wait before trying again."}, 429)
             return
+        if path in ("/api/auth/csrf", "/api/auth/me") and self._rate_limited("auth-read", 60, 60):
+            self._send_json({"error": "Too many account read requests. Please wait before trying again."}, 429)
+            return
         if path == "/api/health":
             self._send_json({
                 "configured": configured(),
